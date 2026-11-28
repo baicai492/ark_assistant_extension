@@ -68,10 +68,13 @@ async function run(initial, options = {}, hooks = {}) {
       else if (action.type === 'rescue_incident') server.state.rooms.find(item => item.id === action.roomId).incident = null;
       else if (action.type === 'upgrade') server.state.rooms.find(item => item.id === action.roomId).upgradeAt = server.serverTime + 3600000;
       else if (action.type === 'craft') {
-        server.state.rooms.find(item => item.id === action.roomId).craft = { tier: action.tier, doneAt: server.serverTime + 3600000 };
-        // 与游戏一致：开始制作时扣除废料和零件。
-        server.state.resources.scrap = (Number(server.state.resources.scrap) || 0) - 80 * (action.tier + 1) ** 2;
-        server.state.resources.parts = (Number(server.state.resources.parts) || 0) - 4 * action.tier;
+        const targeted = Boolean(action.outfitStat);
+        server.state.rooms.find(item => item.id === action.roomId).craft = {
+          tier: action.tier, doneAt: server.serverTime + 3600000, ...(targeted ? { outfitStat: action.outfitStat } : {}),
+        };
+        // 与游戏一致：开始制作时扣除废料和零件；定向制作消耗更高。
+        server.state.resources.scrap = (Number(server.state.resources.scrap) || 0) - (targeted ? 120 : 80) * (action.tier + 1) ** 2;
+        server.state.resources.parts = (Number(server.state.resources.parts) || 0) - (4 * action.tier + (targeted ? 2 * (action.tier + 1) : 0));
       }
       else if (action.type === 'dig') server.state.digging = { floor: server.state.depth + 1 };
       else if (action.type === 'build') server.state.rooms.push(room(Math.max(0, ...server.state.rooms.map(item => item.id)) + 1,
@@ -85,7 +88,7 @@ async function run(initial, options = {}, hooks = {}) {
     options.rescue ?? false, options.mode ?? 'auto', options.god ?? false, options.birth ?? false, options.quest ?? false,
     options.training ?? {}, options.upgrade ?? false, options.dig ?? false, options.upgradeOrder ?? [], options.craft ?? false,
     options.target ?? false, options.targetRoom ?? '', options.targetCount ?? 0, options.targetStat ?? 'str', options.population ?? {},
-    options.targetProgress ?? null, options.craftMulti ?? false);
+    options.targetProgress ?? null, options.craftMulti ?? false, options.craftStat ?? '');
   await settle();
   const task = context.__fengbaoShelterAuto;
   assert.ok(task, '托管任务已创建');
@@ -519,9 +522,131 @@ test('服装图鉴高档集齐后制作下一档，资源不足及停电工坊�
   for (const blocked of ['none', 'resource', 'unpowered']) {
     const state = view([person(1, { roomId: 1 })], [room(1, 'tailor', { level: 3, unpowered: blocked === 'unpowered' })],
     { resources: { scrap: blocked === 'resource' ? 0 : 10000, parts: 100 },
-      codex: { items: ['工装', '侦察斗篷', '白大褂', '演出服', '护甲', '幸运夹克'].map(base => `星核${base}/6`) } });
+      codex: { items: ['工装', '侦察斗篷', '白大褂', '演出服', '护甲', '幸运夹克', '轻行服'].map(base => `星核${base}/6`) } });
     const result = await run(state, { upgrade: true, craft: true });
     assert.deepEqual(result.actions.filter(action => action.type === 'craft'), blocked === 'none' ? [{ type: 'craft', roomId: 1, tier: 5 }] : []);
+    await result.stop();
+  }
+});
+
+test('服装图鉴包含轻行服，缺该款 6 档时继续制作 6 档', async () => {
+  const six = ['工装', '侦察斗篷', '白大褂', '演出服', '护甲', '幸运夹克'];
+  for (const [bases, tier] of [[six, 6], [[...six, '轻行服'], 5]]) {
+    const state = view([person(1, { roomId: 1 })], [room(1, 'tailor', { level: 3 })],
+    { resources: { scrap: 10000, parts: 100 }, codex: { items: bases.map(base => `星核${base}/6`) } });
+    const result = await run(state, { upgrade: true, craft: true });
+    assert.deepEqual(result.actions.filter(action => action.type === 'craft'), [{ type: 'craft', roomId: 1, tier }]);
+    await result.stop();
+  }
+});
+
+test('定向造服装携带款式，只按该款式图鉴选档并校验制作记录', async () => {
+  // 其他款式 6 档齐全，但工装缺 6 档：定向工装应造 6 档，而不是跟着整体图鉴降到 5 档。
+  const others = ['侦察斗篷', '白大褂', '演出服', '护甲', '幸运夹克', '轻行服'].map(base => `星核${base}/6`);
+  const state = view([person(1, { roomId: 1 })], [room(1, 'tailor', { level: 3 })],
+    { resources: { scrap: 10000, parts: 100 }, codex: { items: others } });
+  const result = await run(state, { upgrade: true, craft: true, craftStat: 'str' });
+  assert.deepEqual(result.actions.filter(action => action.type === 'craft'),
+    [{ type: 'craft', roomId: 1, tier: 6, outfitStat: 'str' }]);
+  assert.equal(plain(result.server.state.rooms[0].craft).outfitStat, 'str');
+  await result.stop();
+});
+
+test('指定款式各档集齐后持续定向制作 6 档，不受其他款式缺口影响', async () => {
+  const prefixes = ['破旧', '普通', '结实', '精良', '改装', '传奇', '星核'];
+  const state = view([person(1, { roomId: 1 })], [room(1, 'tailor', { level: 3 })],
+    { resources: { scrap: 10000, parts: 100 },
+      codex: { items: prefixes.map((prefix, tier) => `${prefix}轻行服/${tier}`) } });
+  const result = await run(state, { upgrade: true, craft: true, craftStat: 'agi' });
+  assert.deepEqual(result.actions.filter(action => action.type === 'craft'),
+    [{ type: 'craft', roomId: 1, tier: 6, outfitStat: 'agi' }]);
+  await result.stop();
+});
+
+test('定向制作按更高成本检查资源，资源不足时等待', async () => {
+  for (const [scrap, parts, crafted] of [[5880, 37, false], [5880, 38, true]]) {
+    const state = view([person(1, { roomId: 1 })], [room(1, 'tailor', { level: 3 })],
+      { resources: { scrap, parts }, codex: { items: [] } });
+    const result = await run(state, { upgrade: true, craft: true, craftStat: 'lck' });
+    assert.equal(result.actions.some(action => action.type === 'craft'), crafted);
+    // 恰好够成本时开工并扣到 0；差 1 零件时不动资源。
+    assert.equal(result.server.state.resources.scrap, crafted ? 0 : 5880);
+    assert.equal(result.server.state.resources.parts, crafted ? 0 : 37);
+    await result.stop();
+  }
+});
+
+test('多工坊定向制作时每间工坊都携带指定款式', async () => {
+  const state = view([person(1, { roomId: 1 }), person(2, { roomId: 2 }), person(3, { roomId: 3 })],
+    [room(1, 'tailor', { level: 3 }), room(2, 'tailor', { level: 3 }), room(3, 'tailor', { level: 3 })],
+    { resources: { scrap: 30000, parts: 200 }, codex: { items: [] } });
+  const result = await run(state, { upgrade: true, craft: true, craftMulti: true, craftStat: 'cha' });
+  assert.deepEqual(result.actions.filter(action => action.type === 'craft'), [
+    { type: 'craft', roomId: 1, tier: 6, outfitStat: 'cha' },
+    { type: 'craft', roomId: 2, tier: 6, outfitStat: 'cha' },
+    { type: 'craft', roomId: 3, tier: 6, outfitStat: 'cha' }]);
+  assert.equal(result.server.state.rooms.filter(room => room.craft?.outfitStat === 'cha').length, 3);
+  await result.stop();
+});
+
+test('自动定向按图鉴缺口选择缺失款式，不再随机', async () => {
+  const bases = ['工装', '侦察斗篷', '白大褂', '演出服', '护甲', '幸运夹克'].map(base => `星核${base}/6`);
+  const state = view([person(1, { roomId: 1 })], [room(1, 'tailor', { level: 3 })],
+    { resources: { scrap: 10000, parts: 100 }, codex: { items: bases } });
+  const result = await run(state, { upgrade: true, craft: true, craftStat: 'auto' });
+  assert.deepEqual(result.actions.filter(action => action.type === 'craft'),
+    [{ type: 'craft', roomId: 1, tier: 6, outfitStat: 'agi' }]);
+  assert.equal(plain(result.server.state.rooms[0].craft).outfitStat, 'agi');
+  await result.stop();
+});
+
+test('自动定向多工坊时同一档每种缺失款式只开一件', async () => {
+  const state = view([person(1, { roomId: 1 }), person(2, { roomId: 2 }), person(3, { roomId: 3 })],
+    [room(1, 'tailor', { level: 3 }), room(2, 'tailor', { level: 3 }), room(3, 'tailor', { level: 3 })],
+    { resources: { scrap: 30000, parts: 200 }, codex: { items: [] } });
+  const result = await run(state, { upgrade: true, craft: true, craftMulti: true, craftStat: 'auto' });
+  assert.deepEqual(result.actions.filter(action => action.type === 'craft'), [
+    { type: 'craft', roomId: 1, tier: 6, outfitStat: 'str' },
+    { type: 'craft', roomId: 2, tier: 6, outfitStat: 'per' },
+    { type: 'craft', roomId: 3, tier: 6, outfitStat: 'int' }]);
+  await result.stop();
+});
+
+test('自动定向跳过已在制作的款式，该档缺口都在制作中时等待', async () => {
+  const bases = ['工装', '侦察斗篷', '白大褂', '演出服', '护甲', '幸运夹克'].map(base => `星核${base}/6`);
+  const state = view([person(1, { roomId: 1 }), person(2, { roomId: 2 }), person(3, { roomId: 3 })],
+    [room(1, 'tailor', { level: 3, craft: { tier: 6, outfitStat: 'agi', doneAt: now + 3600000 } }),
+      room(2, 'tailor', { level: 3 }), room(3, 'tailor', { level: 3 })],
+    { resources: { scrap: 30000, parts: 200 }, codex: { items: bases } });
+  const result = await run(state, { upgrade: true, craft: true, craftMulti: true, craftStat: 'auto' });
+  assert.deepEqual(result.actions.filter(action => action.type === 'craft'), []);
+  // 首次检查的静默日志会被节流，推进到下一轮后再确认等待提示。
+  await result.tick(1900000);
+  assert.match(result.task.logs.join('\n'), /均已在制作中/);
+  await result.stop();
+});
+
+test('自动定向在图鉴集齐后恢复随机制作 6 档', async () => {
+  const prefixes = ['破旧', '普通', '结实', '精良', '改装', '传奇', '星核'];
+  const bases = ['工装', '侦察斗篷', '白大褂', '演出服', '护甲', '幸运夹克', '轻行服'];
+  const state = view([person(1, { roomId: 1 })], [room(1, 'tailor', { level: 3 })],
+    { resources: { scrap: 10000, parts: 100 },
+      codex: { items: prefixes.flatMap((prefix, tier) => bases.map(base => `${prefix}${base}/${tier}`)) } });
+  const result = await run(state, { upgrade: true, craft: true, craftStat: 'auto' });
+  assert.deepEqual(result.actions.filter(action => action.type === 'craft'),
+    [{ type: 'craft', roomId: 1, tier: 6 }]);
+  await result.stop();
+});
+
+test('自动定向按定向成本检查资源，资源不足时等待', async () => {
+  const bases = ['工装', '侦察斗篷', '白大褂', '演出服', '护甲', '幸运夹克'].map(base => `星核${base}/6`);
+  for (const [scrap, parts, crafted] of [[5880, 37, false], [5880, 38, true]]) {
+    const state = view([person(1, { roomId: 1 })], [room(1, 'tailor', { level: 3 })],
+      { resources: { scrap, parts }, codex: { items: bases } });
+    const result = await run(state, { upgrade: true, craft: true, craftStat: 'auto' });
+    assert.equal(result.actions.some(action => action.type === 'craft'), crafted);
+    assert.equal(result.server.state.resources.scrap, crafted ? 0 : 5880);
+    assert.equal(result.server.state.resources.parts, crafted ? 0 : 37);
     await result.stop();
   }
 });

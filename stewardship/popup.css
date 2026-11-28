@@ -20,6 +20,10 @@ body { padding: 14px; }
 #dismiss-stat-key { padding: 7px 8px; border: 1px solid #dce1ec; border-radius: 8px; background: #fff; color: #283750; font: inherit; }
 #dismiss-stat-key:disabled { background: #f3f5f9; }
 #dismiss-stat-key:focus-visible { outline: 2px solid #8873c5; outline-offset: 2px; }
+/* 服装款式与档位说明同宽展示，禁用时仍沿用面板灰底。 */
+.option-row #upgrade-craft-stat { flex: 1; min-width: 0; padding: 7px 8px; border: 1px solid #dce1ec; border-radius: 8px; background: #fff; color: #283750; font: inherit; }
+.option-row #upgrade-craft-stat:disabled { background: #f3f5f9; }
+.option-row #upgrade-craft-stat:focus-visible { outline: 2px solid #8873c5; outline-offset: 2px; }
 /* 亲本训练信息沿用面板内部滚动，不再添加独立滚动区域。 */
 #god-parents { list-style: none; margin: 8px 0; padding: 0; }
 #god-parents li { padding: 8px 0; border-bottom: 1px solid #e5e0f0; overflow-wrap: anywhere; }

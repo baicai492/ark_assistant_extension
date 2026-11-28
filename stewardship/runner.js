@@ -1,4 +1,4 @@
-function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismissTotal, dismissStatEnabled = false, dismissStatKey = 'end', dismissStat = 4, rescueCount = 1, rescueEnabled = true, rescueMode = 'auto', godEnabled = false, birthEnabled = false, questEnabled = false, trainingOptions = {}, upgradeEnabled = false, upgradeDigEnabled = false, upgradeOrder = [], craftOutfitsEnabled = false, targetEnabled = false, targetRoom = '', targetCount = 0, targetStat = 'str', populationOptions = {}, targetProgress = null, craftMultiEnabled = false) {
+function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismissTotal, dismissStatEnabled = false, dismissStatKey = 'end', dismissStat = 4, rescueCount = 3, rescueEnabled = true, rescueMode = 'auto', godEnabled = false, birthEnabled = false, questEnabled = false, trainingOptions = {}, upgradeEnabled = false, upgradeDigEnabled = false, upgradeOrder = [], craftOutfitsEnabled = false, targetEnabled = false, targetRoom = '', targetCount = 0, targetStat = 'str', populationOptions = {}, targetProgress = null, craftMultiEnabled = false, craftOutfitStat = '') {
   const previous = globalThis.__fengbaoShelterAuto;
   if (previous?.running) return;
   if (globalThis.__fengbaoWorkAssignment?.running || globalThis.__fengbaoDormAssignment?.running ||
@@ -26,15 +26,21 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
   const statLabels = { str: '力量', per: '感知', end: '耐力', cha: '魅力', int: '智力', agi: '敏捷', lck: '幸运' };
   const roomLabels = { power: '发电站', diner: '餐厅', water: '净水站', scrap: '废料回收站', workshop: '零件工坊', medbay: '医务室', radio: '电台', training: '训练室', sorter: '垃圾分拣站' };
   const keys = ['str', 'per', 'end', 'cha', 'int', 'agi', 'lck'];
-  // 游戏服装图鉴按“前缀 + 款式/档位”记录；同一档 6 种全亮才算集齐，武器不参与自动造服装。
+  // 游戏服装图鉴按“前缀 + 款式/档位”记录；同一档 7 种全亮才算集齐，武器不参与自动造服装。
   const outfitTierPrefixes = ['破旧', '普通', '结实', '精良', '改装', '传奇', '星核'];
-  const outfitBases = ['工装', '侦察斗篷', '白大褂', '演出服', '护甲', '幸运夹克'];
-  const outfitCodexKeysByTier = outfitTierPrefixes.map((prefix, tier) => outfitBases.map(base => `${prefix}${base}/${tier}`));
-  const outfitCraftCost = tier => ({ scrap: 80 * (tier + 1) ** 2, parts: 4 * tier });
+  const outfitNamesByStat = { str: '工装', per: '侦察斗篷', int: '白大褂', cha: '演出服', end: '护甲', lck: '幸运夹克', agi: '轻行服' };
+  const outfitStats = Object.keys(outfitNamesByStat);
+  const outfitCodexKeysByStat = Object.fromEntries(outfitStats.map(stat =>
+    [stat, outfitTierPrefixes.map((prefix, tier) => `${prefix}${outfitNamesByStat[stat]}/${tier}`)]));
+  // 定向制作由服务端校验款式；同档定向比随机消耗更多废料和零件。
+  const outfitCraftCost = (tier, targeted = false) => targeted
+    ? { scrap: 120 * (tier + 1) ** 2, parts: 4 * tier + 2 * (tier + 1) }
+    : { scrap: 80 * (tier + 1) ** 2, parts: 4 * tier };
   const outfitCraftMaxTier = room => Math.min(6, 2 * (Number(room.level) || 0));
+  if (craftOutfitsEnabled && craftOutfitStat && craftOutfitStat !== 'auto' && !outfitStats.includes(craftOutfitStat)) throw new Error('自动造服装款式无效');
   if (dismissStatEnabled && !Object.hasOwn(statLabels, dismissStatKey)) throw new Error('请选择单项遣散的指定属性');
   if (dismissStatEnabled && (!Number.isInteger(dismissStat) || dismissStat < 1 || dismissStat > 10)) throw new Error('单项属性遣散阈值必须为 1–10 的整数');
-  const task = { running: true, cycleRunning: true, trainingOptions, parentReturns: previous?.parentReturns ?? [], stopRequested: false, intervalSeconds, rescueEnabled, rescueMode, rescueCount, recallEvents, dismissEnabled, dismissTotal, dismissStatEnabled, dismissStatKey, dismissStat, godEnabled, birthEnabled: Boolean(birthEnabled), questEnabled: Boolean(questEnabled), upgradeEnabled: Boolean(upgradeEnabled), upgradeDigEnabled: Boolean(upgradeDigEnabled), craftOutfitsEnabled: Boolean(craftOutfitsEnabled), craftMultiEnabled: Boolean(craftMultiEnabled), targetEnabled: Boolean(targetEnabled), targetRoom: String(targetRoom || ''), targetCount: Number(targetCount) || 0, targetStat: ['str', 'per', 'end', 'cha', 'int', 'agi', 'lck'].includes(targetStat) ? targetStat : 'str', targetProgress: previous?.targetProgress ?? targetProgress ?? null, targetBlockedUntil: previous?.targetBlockedUntil ?? 0, targetBlockedReason: previous?.targetBlockedReason ?? '', upgradeOrder: typeof normalizeShelterUpgradeOrder === 'function' ? normalizeShelterUpgradeOrder(upgradeOrder) : [], upgradeBlocked: previous?.upgradeBlocked ?? {}, upgradingRooms: previous?.upgradingRooms ?? {}, craftBlocked: previous?.craftBlocked ?? {}, lastDigFloor: previous?.lastDigFloor ?? null, logs: previous?.logs ?? [], message: '正在开启托管…', nextAt: null, pendingDispatch: previous?.pendingDispatch ?? {}, newcomers: previous?.newcomers ?? [], knownIds: previous?.knownIds ?? null, deployments: previous?.deployments ?? {}, autoParents: previous?.autoParents ?? [], autoAssigned: previous?.autoAssigned ?? [], autoPairs: previous?.autoPairs ?? [], pairAttempts: previous?.pairAttempts ?? {}, pairFailedUntil: previous?.pairFailedUntil ?? {}, recentEvictions: previous?.recentEvictions ?? {}, pairLogAt: previous?.pairLogAt ?? {}, evictCounts: previous?.evictCounts ?? {}, evictHoldUntil: previous?.evictHoldUntil ?? {}, recentMoves: previous?.recentMoves ?? {}, pendingWorkBlocked: previous?.pendingWorkBlocked ?? {}, pendingWorkDone: previous?.pendingWorkDone ?? {}, dormWorkHold: previous?.dormWorkHold ?? {}, reuniteAt: previous?.reuniteAt ?? {}, gateHold: previous?.gateHold ?? {}, questRetries: previous?.questRetries ?? {}, questWeek: previous?.questWeek ?? null, questDone: previous?.questDone ?? [], questStartBlocked: previous?.questStartBlocked ?? {}, questLogAt: previous?.questLogAt ?? {}, questDoneNotice: previous?.questDoneNotice ?? false };
+  const task = { running: true, cycleRunning: true, trainingOptions, parentReturns: previous?.parentReturns ?? [], stopRequested: false, intervalSeconds, rescueEnabled, rescueMode, rescueCount, recallEvents, dismissEnabled, dismissTotal, dismissStatEnabled, dismissStatKey, dismissStat, godEnabled, birthEnabled: Boolean(birthEnabled), questEnabled: Boolean(questEnabled), upgradeEnabled: Boolean(upgradeEnabled), upgradeDigEnabled: Boolean(upgradeDigEnabled), craftOutfitsEnabled: Boolean(craftOutfitsEnabled), craftMultiEnabled: Boolean(craftMultiEnabled), craftOutfitStat: craftOutfitStat === 'auto' || outfitStats.includes(craftOutfitStat) ? craftOutfitStat : '', targetEnabled: Boolean(targetEnabled), targetRoom: String(targetRoom || ''), targetCount: Number(targetCount) || 0, targetStat: ['str', 'per', 'end', 'cha', 'int', 'agi', 'lck'].includes(targetStat) ? targetStat : 'str', targetProgress: previous?.targetProgress ?? targetProgress ?? null, targetBlockedUntil: previous?.targetBlockedUntil ?? 0, targetBlockedReason: previous?.targetBlockedReason ?? '', upgradeOrder: typeof normalizeShelterUpgradeOrder === 'function' ? normalizeShelterUpgradeOrder(upgradeOrder) : [], upgradeBlocked: previous?.upgradeBlocked ?? {}, upgradingRooms: previous?.upgradingRooms ?? {}, craftBlocked: previous?.craftBlocked ?? {}, lastDigFloor: previous?.lastDigFloor ?? null, logs: previous?.logs ?? [], message: '正在开启托管…', nextAt: null, pendingDispatch: previous?.pendingDispatch ?? {}, newcomers: previous?.newcomers ?? [], knownIds: previous?.knownIds ?? null, deployments: previous?.deployments ?? {}, autoParents: previous?.autoParents ?? [], autoAssigned: previous?.autoAssigned ?? [], autoPairs: previous?.autoPairs ?? [], pairAttempts: previous?.pairAttempts ?? {}, pairFailedUntil: previous?.pairFailedUntil ?? {}, recentEvictions: previous?.recentEvictions ?? {}, pairLogAt: previous?.pairLogAt ?? {}, evictCounts: previous?.evictCounts ?? {}, evictHoldUntil: previous?.evictHoldUntil ?? {}, recentMoves: previous?.recentMoves ?? {}, pendingWorkBlocked: previous?.pendingWorkBlocked ?? {}, pendingWorkDone: previous?.pendingWorkDone ?? {}, dormWorkHold: previous?.dormWorkHold ?? {}, reuniteAt: previous?.reuniteAt ?? {}, gateHold: previous?.gateHold ?? {}, questRetries: previous?.questRetries ?? {}, questWeek: previous?.questWeek ?? null, questDone: previous?.questDone ?? [], questStartBlocked: previous?.questStartBlocked ?? {}, questLogAt: previous?.questLogAt ?? {}, questDoneNotice: previous?.questDoneNotice ?? false };
   // 游戏每 10 分钟结算一次感情，临时配对至少要撑过一次结算；2 分钟太短，
   // 服务端换房后扩展会提前放弃，随后又把两人搬回宿舍，造成来回切换。
   const pairGraceMs = 12 * 60000;
@@ -1259,12 +1265,14 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     }
   }
 
-  // 每个服装档位还缺哪些款式；按 6→0 找到最高未集齐的档，全部集齐时返回 6 档空缺口。
-  function outfitCodexProgress() {
+  // 每个服装档位还缺哪些款式；随机和自动定向都看全部 7 种，指定款式时只看该款式。
+  // 按 6→0 找到最高未集齐档；全部集齐时返回 6 档空缺口，继续制作 6 档。
+  function outfitCodexProgress(stat = '') {
     const owned = new Set(Array.isArray(view.state.codex?.items) ? view.state.codex.items : []);
+    const stats = stat === 'auto' || !stat ? outfitStats : [stat];
     return [6, 5, 4, 3, 2, 1, 0].map(tier => ({
       tier,
-      missing: outfitCodexKeysByTier[tier].filter(key => !owned.has(key))
+      missing: stats.filter(key => !owned.has(outfitCodexKeysByStat[key][tier]))
     }));
   }
 
@@ -1311,9 +1319,34 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
   async function autoCraftOutfits() {
     return task.craftMultiEnabled ? autoCraftOutfitsMulti() : autoCraftOutfitsSingle();
   }
+  function outfitCraftName(stat = '') {
+    return stat && stat !== 'auto' ? outfitNamesByStat[stat] ?? '' : '';
+  }
+  function outfitCraftTargetText(tier, missingAtTier, stat = '') {
+    const name = outfitCraftName(stat);
+    if (name) return missingAtTier.length
+      ? `${tier} 档还缺 ${missingAtTier.length} 种，开始定向制作 ${tier} 档${name}`
+      : `${name}各档图鉴已集齐，持续定向制作 6 档`;
+    return missingAtTier.length
+      ? `${tier} 档还缺 ${missingAtTier.length} 种，开始制作 ${tier} 档`
+      : '图鉴 0–6 档已全部集齐，持续制作 6 档';
+  }
+  function outfitCraftExpectText(tier, stat = '') {
+    const name = outfitCraftName(stat);
+    return name ? `制作 ${tier} 档${name}（定向）` : `制作 ${tier} 档`;
+  }
+  function outfitCraftAction(roomId, tier, stat = '') {
+    const action = { type: 'craft', roomId, tier };
+    if (stat) action.outfitStat = stat;
+    return action;
+  }
+  function outfitCraftConfirmed(room, tier, stat = '') {
+    return Boolean(room?.craft) && Number(room.craft.tier) === tier &&
+      (!stat || room.craft.outfitStat === stat);
+  }
 
-  // 单件模式（默认）：按 6→5→4→3→2→1→0 逐档集齐，6 种全亮后才去下一档；
-  // 0–6 档全部集齐后持续制作 6 档。同一时间只制作一件，不占施工位；
+  // 单件模式（默认）：按 6→5→4→3→2→1→0 逐档集齐，7 种全亮后才去下一档；
+  // 指定款式时只看该款式的图鉴；全部集齐后持续制作 6 档。同一时间只制作一件，不占施工位；
   // 制作和升级共用废料，绝不使用星核汽水加速。
   async function autoCraftOutfitsSingle() {
     const now = Date.now();
@@ -1332,10 +1365,23 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
       }
       return;
     }
-    const progress = outfitCodexProgress();
+    const progress = outfitCodexProgress(task.craftOutfitStat);
     const target = progress.find(item => item.missing.length);
     const tier = target?.tier ?? 6;
     const missingAtTier = target?.missing ?? [];
+    const fixedStat = outfitStats.includes(task.craftOutfitStat) ? task.craftOutfitStat : '';
+    // 自动定向：从该档缺少且未在制作的款式中挑一种；全部集齐后恢复随机制作，避免继续付定向成本。
+    const inFlight = new Set(tailors.filter(room =>
+      room.craft && Number(room.craft.tier) === tier && room.craft.outfitStat
+    ).map(room => room.craft.outfitStat));
+    const autoMissing = task.craftOutfitStat === 'auto'
+      ? missingAtTier.filter(stat => !inFlight.has(stat)) : [];
+    if (task.craftOutfitStat === 'auto' && missingAtTier.length && !autoMissing.length) {
+      logQuiet(`craft:inflight:${tier}`, `自动造服装：${tier} 档缺少的 ${missingAtTier.length} 种款式均已在制作中，等待完成入库。`, 30 * 60000);
+      return;
+    }
+    const craftStat = task.craftOutfitStat === 'auto' ? autoMissing[0] ?? '' : fixedStat;
+    const craftLabel = craftStat ? `定向制作 ${tier} 档${outfitCraftName(craftStat)}` : `制作 ${tier} 档`;
     // 只找能制作目标档位的工坊；等级不足时等待自动升级，不跳过未集齐的高档。
     const candidates = tailors.filter(room =>
       room.upgradeAt === null && !room.incident && !room.unpowered && !task.craftBlocked[room.id] &&
@@ -1347,35 +1393,33 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     if (!candidates.length) {
       const maxTier = tailors.reduce((max, room) => Math.max(max, outfitCraftMaxTier(room)), -1);
       if (maxTier < tier) {
-        logQuiet(`craft:level:${tier}`, `自动造服装：${missingAtTier.length ? `${tier} 档还缺 ${missingAtTier.length} 种，` : '图鉴已全部集齐，'}服装工坊最高只能制作 ${maxTier} 档，目标 ${tier} 档，等待工坊升级。`, 30 * 60000);
+        logQuiet(`craft:level:${tier}`, `自动造服装：${outfitCraftExpectText(tier, craftStat)}，服装工坊最高只能制作 ${maxTier} 档，等待工坊升级。`, 30 * 60000);
       } else {
-        logQuiet(`craft:busy:${tier}`, `自动造服装：暂时没有可用的服装工坊制作 ${tier} 档（需要已建成、未升级、有居民且未被临时跳过）。`, 30 * 60000);
+        logQuiet(`craft:busy:${tier}`, `自动造服装：暂时没有可用的服装工坊${craftLabel}（需要已建成、未升级、有居民且未被临时跳过）。`, 30 * 60000);
       }
       return;
     }
     const room = candidates[0];
-    const cost = outfitCraftCost(tier);
+    const cost = outfitCraftCost(tier, Boolean(craftStat));
     const scrap = Number(view.state.resources?.scrap) || 0;
     const parts = Number(view.state.resources?.parts) || 0;
     if (scrap < cost.scrap || parts < cost.parts) {
-      logQuiet(`craft:resource:${tier}`, `自动造服装：制作 ${tier} 档需 ${cost.scrap} 废料、${cost.parts} 零件（${missingAtTier.length ? `该档还缺 ${missingAtTier.length} 种` : '图鉴已全部集齐'}），当前 ${Math.floor(scrap)} 废料、${Math.floor(parts)} 零件，等待资源。`, 30 * 60000);
+      logQuiet(`craft:resource:${tier}`, `自动造服装：${outfitCraftExpectText(tier, craftStat)}需 ${cost.scrap} 废料、${cost.parts} 零件，当前 ${Math.floor(scrap)} 废料、${Math.floor(parts)} 零件，等待资源。`, 30 * 60000);
       return;
     }
     try {
-      if (!await act({ type: 'craft', roomId: room.id, tier })) return;
+      if (!await act(outfitCraftAction(room.id, tier, craftStat))) return;
       const updated = view.state.rooms.find(item => item.id === room.id);
-      if (!updated?.craft || Number(updated.craft.tier) !== tier) {
+      if (!outfitCraftConfirmed(updated, tier, craftStat)) {
         log('自动造服装：制作结果未确认，稍后再试。');
         return;
       }
-      const targetText = missingAtTier.length
-        ? `${tier} 档还缺 ${missingAtTier.length} 种，开始制作 ${tier} 档`
-        : '图鉴 0–6 档已全部集齐，持续制作 6 档';
+      const targetText = outfitCraftTargetText(tier, missingAtTier, craftStat);
       log(`自动造服装：服装工坊（房间 ${room.id}）${targetText}，花费 ${cost.scrap} 废料${cost.parts ? `、${cost.parts} 零件` : ''}。`);
     } catch (error) {
       if (error.fatal || error.stopped) throw error;
       task.craftBlocked[room.id] = Date.now() + 30 * 60000;
-      logQuiet(`craft:error:${room.id}`, `自动造服装：制作 ${tier} 档失败：${error.message}，30 分钟内跳过这间工坊。`, 10 * 60000);
+      logQuiet(`craft:error:${room.id}`, `自动造服装：${outfitCraftExpectText(tier, craftStat)}失败：${error.message}，30 分钟内跳过这间工坊。`, 10 * 60000);
       try { await read(); } catch (readError) { if (readError.fatal || readError.stopped) throw readError; }
     }
   }
@@ -1400,11 +1444,23 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     }
     const idleTailors = tailors.filter(room => !room.craft);
     if (!idleTailors.length) return;
-    const progress = outfitCodexProgress();
+    const progress = outfitCodexProgress(task.craftOutfitStat);
     const target = progress.find(item => item.missing.length);
     const tier = target?.tier ?? 6;
     const missingAtTier = target?.missing ?? [];
-    const cost = outfitCraftCost(tier);
+    const fixedStat = outfitStats.includes(task.craftOutfitStat) ? task.craftOutfitStat : '';
+    // 自动定向：该档每种缺少的款式只开一件，已在制作的款式不再重复开工。
+    const auto = task.craftOutfitStat === 'auto' && missingAtTier.length > 0;
+    const inFlight = new Set(tailors.filter(room =>
+      room.craft && Number(room.craft.tier) === tier && room.craft.outfitStat
+    ).map(room => room.craft.outfitStat));
+    const remaining = auto ? missingAtTier.filter(stat => !inFlight.has(stat)) : [];
+    if (auto && !remaining.length) {
+      logQuiet(`craft:inflight:${tier}`, `自动造服装：${tier} 档缺少的 ${missingAtTier.length} 种款式均已在制作中，等待完成入库。`, 30 * 60000);
+      return;
+    }
+    const craftLabel = auto ? `自动定向制作 ${tier} 档未集齐款式`
+      : fixedStat ? `定向制作 ${tier} 档${outfitCraftName(fixedStat)}` : `制作 ${tier} 档`;
     // 只找能制作目标档位的空工坊；等级不足时等待自动升级，不跳过未集齐的高档。
     const candidates = idleTailors.filter(room =>
       room.upgradeAt === null && !room.incident && !room.unpowered && !task.craftBlocked[room.id] &&
@@ -1419,9 +1475,9 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     if (!candidates.length) {
       const maxTier = tailors.reduce((max, room) => Math.max(max, outfitCraftMaxTier(room)), -1);
       if (maxTier < tier) {
-        logQuiet(`craft:level:${tier}`, `自动造服装：${missingAtTier.length ? `${tier} 档还缺 ${missingAtTier.length} 种，` : '图鉴已全部集齐，'}服装工坊最高只能制作 ${maxTier} 档，目标 ${tier} 档，等待工坊升级。`, 30 * 60000);
+        logQuiet(`craft:level:${tier}`, `自动造服装：${outfitCraftExpectText(tier, auto ? missingAtTier[0] : fixedStat)}，服装工坊最高只能制作 ${maxTier} 档，等待工坊升级。`, 30 * 60000);
       } else if (!tailors.some(room => room.craft)) {
-        logQuiet(`craft:busy:${tier}`, `自动造服装：暂时没有可用的服装工坊制作 ${tier} 档（需要已建成、未升级、未停电且未被临时跳过）。`, 30 * 60000);
+        logQuiet(`craft:busy:${tier}`, `自动造服装：暂时没有可用的服装工坊${craftLabel}（需要已建成、未升级、未停电且未被临时跳过）。`, 30 * 60000);
       }
       return;
     }
@@ -1437,6 +1493,10 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     let started = 0, skippedForResident = false;
     for (const room of candidates) {
       if (stopped()) return;
+      // 自动定向已覆盖该档全部缺口时停止，不额外开工随机制作。
+      if (auto && !remaining.length) break;
+      const craftStat = auto ? remaining[0] : fixedStat;
+      const cost = outfitCraftCost(tier, Boolean(craftStat));
       if (slots !== null && slots <= 0) {
         if (started) logQuiet('craft:storage-limit', `自动造服装：本轮已开始 ${started} 件，装备仓库空位已预留完，等待制作完成或腾出空位。`, 30 * 60000);
         break;
@@ -1450,7 +1510,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
       const parts = Number(view.state.resources?.parts) || 0;
       if (scrap < cost.scrap || parts < cost.parts) {
         if (!started) {
-          logQuiet(`craft:resource:${tier}`, `自动造服装：制作 ${tier} 档需 ${cost.scrap} 废料、${cost.parts} 零件（${missingAtTier.length ? `该档还缺 ${missingAtTier.length} 种` : '图鉴已全部集齐'}），当前 ${Math.floor(scrap)} 废料、${Math.floor(parts)} 零件，等待资源。`, 30 * 60000);
+          logQuiet(`craft:resource:${tier}`, `自动造服装：${outfitCraftExpectText(tier, craftStat)}需 ${cost.scrap} 废料、${cost.parts} 零件，当前 ${Math.floor(scrap)} 废料、${Math.floor(parts)} 零件，等待资源。`, 30 * 60000);
         } else {
           logQuiet(`craft:resource-limit:${tier}`, `自动造服装：本轮已开始 ${started} 件，剩余 ${Math.floor(scrap)} 废料、${Math.floor(parts)} 零件，不足以再开一间（每件需 ${cost.scrap} 废料${cost.parts ? `、${cost.parts} 零件` : ''}），等待资源。`, 30 * 60000);
         }
@@ -1494,22 +1554,21 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
       if (!ready || ready.craft || ready.upgradeAt !== null || ready.incident || ready.unpowered ||
           task.craftBlocked[ready.id] || outfitCraftMaxTier(ready) < tier || !adultsIn(ready.id).length) continue;
       try {
-        if (!await act({ type: 'craft', roomId: ready.id, tier })) return;
+        if (!await act(outfitCraftAction(ready.id, tier, craftStat))) return;
         const updated = view.state.rooms.find(item => item.id === ready.id);
-        if (!updated?.craft || Number(updated.craft.tier) !== tier) {
+        if (!outfitCraftConfirmed(updated, tier, craftStat)) {
           log('自动造服装：制作结果未确认，稍后再试。');
           return;
         }
         started++;
         if (slots !== null) slots--;
-        const targetText = missingAtTier.length
-          ? `${tier} 档还缺 ${missingAtTier.length} 种，开始制作 ${tier} 档`
-          : '图鉴 0–6 档已全部集齐，持续制作 6 档';
+        if (auto) remaining.shift();
+        const targetText = outfitCraftTargetText(tier, missingAtTier, craftStat);
         log(`自动造服装：服装工坊（房间 ${ready.id}）${targetText}，花费 ${cost.scrap} 废料${cost.parts ? `、${cost.parts} 零件` : ''}。`);
       } catch (error) {
         if (error.fatal || error.stopped) throw error;
         task.craftBlocked[ready.id] = Date.now() + 30 * 60000;
-        logQuiet(`craft:error:${ready.id}`, `自动造服装：制作 ${tier} 档失败：${error.message}，30 分钟内跳过这间工坊。`, 10 * 60000);
+        logQuiet(`craft:error:${ready.id}`, `自动造服装：${outfitCraftExpectText(tier, craftStat)}失败：${error.message}，30 分钟内跳过这间工坊。`, 10 * 60000);
         try { await read(); } catch (readError) { if (readError.fatal || readError.stopped) throw readError; }
       }
     }

@@ -44,7 +44,7 @@ async function popup({ task = null, saved, stored = {}, hostError = false } = {}
     globalThis.__fengbaoShelterAuto = { running: true, intervalSeconds: args[0], recallEvents: args[1],
       dismissEnabled: args[2], dismissTotal: args[3], dismissStatEnabled: args[4], dismissStatKey: args[5], dismissStat: args[6],
       rescueCount: args[7], rescueEnabled: args[8], rescueMode: args[9], godEnabled: args[10], birthEnabled: args[11],
-      questEnabled: args[12], trainingOptions: args[13], upgradeEnabled: args[14], upgradeDigEnabled: args[15], upgradeOrder: args[16], craftOutfitsEnabled: args[17], craftMultiEnabled: args[24], targetEnabled: args[18], targetRoom: args[19], targetCount: args[20], targetStat: args[21], populationOptions: args[22], logs: [], parentReturns: [], message: '运行中' };
+      questEnabled: args[12], trainingOptions: args[13], upgradeEnabled: args[14], upgradeDigEnabled: args[15], upgradeOrder: args[16], craftOutfitsEnabled: args[17], craftMultiEnabled: args[24], craftOutfitStat: args[25], targetEnabled: args[18], targetRoom: args[19], targetCount: args[20], targetStat: args[21], populationOptions: args[22], logs: [], parentReturns: [], message: '运行中' };
   }`, page);
   const context = vm.createContext({
     document: { getElementById: id => elements.get(id), querySelector(selector) { assert.ok(elements.has(selector.slice(1)), selector); return elements.get(selector.slice(1)); },
@@ -74,11 +74,11 @@ async function popup({ task = null, saved, stored = {}, hostError = false } = {}
   return { elements, page, context, values, store, exported, messages };
 }
 
-test('托管面板默认600秒、原生救援一次，进阶开关关闭并传递保存的训练偏好', async () => {
+test('托管面板默认600秒、原生救援三次，进阶开关关闭并传递保存的训练偏好', async () => {
   const ui = await popup(); const get = id => ui.elements.get(id);
   assert.equal(get('interval').value, '600');
   assert.ok(get('rescue-enabled').checked && get('rescue-mode-auto').checked);
-  assert.equal(get('rescue-count').value, '1');
+  assert.equal(get('rescue-count').value, '3');
   for (const id of ['god-enabled', 'birth-enabled', 'quest-enabled', 'train-charisma', 'train-luck']) assert.equal(get(id).checked, false);
   get('train-luck').checked = true; await get('train-luck').emit('change');
   get('quest-enabled').checked = true;
@@ -145,6 +145,33 @@ test('多工坊同时制作默认关闭，勾选自动造服装后可开并随�
   await reopened.elements.get('settings').emit('submit');
   assert.equal(reopened.page.selected[17], true);
   assert.equal(reopened.page.selected[24], true);
+});
+
+test('服装款式默认随机制作，开启自动造服装后可选并随启动参数传递', async () => {
+  const ui = await popup();
+  const select = ui.elements.get('upgrade-craft-stat');
+  assert.equal(select.value, '');
+  assert.equal(select.disabled, true);
+  ui.elements.get('upgrade-enabled').checked = true;
+  await ui.elements.get('upgrade-enabled').emit('change');
+  // 自动造服装未开启时仍不可选款式。
+  assert.equal(select.disabled, true);
+  ui.elements.get('upgrade-craft-enabled').checked = true;
+  await ui.elements.get('upgrade-craft-enabled').emit('change');
+  assert.equal(select.disabled, false);
+  select.value = 'agi';
+  await select.emit('change');
+  const reopened = await popup({ stored: ui.store });
+  assert.equal(reopened.elements.get('upgrade-craft-stat').value, 'agi');
+  await reopened.elements.get('settings').emit('submit');
+  assert.equal(reopened.page.selected[25], 'agi');
+  // 未勾选自动造服装时不把上次选择的款式传给托管。
+  const skipped = await popup();
+  skipped.elements.get('upgrade-enabled').checked = true;
+  await skipped.elements.get('upgrade-enabled').emit('change');
+  skipped.elements.get('upgrade-craft-stat').value = 'agi';
+  await skipped.elements.get('settings').emit('submit');
+  assert.equal(skipped.page.selected[25], '');
 });
 
 test('目标建造控件独立保存恢复，启动参数不挤占训练偏好及升级选项', async () => {
