@@ -81,7 +81,7 @@ let logSignature = '';
 const upgradeLabels = {
   power: '发电站', scrap: '废料回收站', workshop: '零件工坊', diner: '餐厅', water: '净水站',
   quarters: '宿舍', storage: '仓库', training: '训练室', armory: '武器工坊', tailor: '服装工坊', door: '大门',
-  medbay: '医务室', radio: '电台'
+  medbay: '医务室', radio: '电台', sorter: '垃圾分拣站'
 };
 const defaultUpgradeOrder = Object.keys(upgradeLabels);
 let upgradeOrder = defaultUpgradeOrder.slice();

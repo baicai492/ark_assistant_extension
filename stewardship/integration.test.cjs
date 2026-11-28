@@ -518,6 +518,16 @@ test('自动升级保留施工位限制，挖层与造服装可独立于房间�
   await result.stop();
 });
 
+test('自动升级包含垃圾分拣站，默认排在医务室和电台之后', async () => {
+  const context = load();
+  assert.equal(context.shelterUpgradeGroups.at(-1), 'sorter');
+  assert.equal(context.shelterUpgradeGroups.at(-2), 'radio');
+  const state = view([], [room(1, 'sorter')], { resources: { scrap: 10000, parts: 100 } });
+  const result = await run(state, { upgrade: true, upgradeOrder: ['sorter'] });
+  assert.deepEqual(result.actions.filter(action => action.type === 'upgrade').map(action => action.roomId), [1]);
+  await result.stop();
+});
+
 test('服装图鉴高档集齐后制作下一档，资源不足及停电工坊等待', async () => {
   for (const blocked of ['none', 'resource', 'unpowered']) {
     const state = view([person(1, { roomId: 1 })], [room(1, 'tailor', { level: 3, unpowered: blocked === 'unpowered' })],
