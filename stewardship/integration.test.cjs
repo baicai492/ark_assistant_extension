@@ -867,6 +867,70 @@ test('目标进度从扩展存储恢复，重启后不从新的空楼层重算',
   await result.stop();
 });
 
+test('目标完成后清除进度并不再自动重开，重新开启后按新空楼层开始', async () => {
+  let stored = null;
+  const removed = [];
+  const storage = {
+    async get(keys) {
+      const list = Array.isArray(keys) ? keys : [keys];
+      return Object.fromEntries(list.map(key => [key, key === 'shelterTargetProgress' ? structuredClone(stored) : undefined]));
+    },
+    async set(values) {
+      if ('shelterTargetProgress' in values) stored = structuredClone(values.shelterTargetProgress);
+    },
+    async remove(key) {
+      if (key === 'shelterTargetProgress') { stored = null; removed.push(key); }
+    }
+  };
+  const globals = { chrome: { storage: { local: storage } } };
+  const first = await run(view([], [room(1, 'elevator', { floor: 1, col: 1 }),
+    room(2, 'elevator', { floor: 2, col: 1 })], { depth: 2, resources: { scrap: 10000 } }),
+  { target: true, targetRoom: 'power', targetCount: 1 }, { globals });
+  assert.deepEqual(first.actions.filter(action => action.type === 'build').map(action => [action.floor, action.col]), [[1, 2]]);
+  await first.tick(3600000);
+  assert.equal(first.task.targetCompleted, true);
+  assert.equal(first.task.targetProgress, null);
+  assert.ok(removed.includes('shelterTargetProgress'));
+  assert.equal(stored, null);
+  const built = first.actions.filter(action => action.type === 'build').length;
+  await first.tick(30000);
+  assert.equal(first.actions.filter(action => action.type === 'build').length, built, '完成后的本次托管不再自动开始下一轮');
+  await first.stop();
+  const second = await run(view([], [room(1, 'elevator', { floor: 1, col: 1 }),
+    room(2, 'power', { floor: 1, col: 2 }), room(3, 'elevator', { floor: 2, col: 1 })],
+  { depth: 2, resources: { scrap: 10000 } }),
+  { target: true, targetRoom: 'power', targetCount: 1 }, { globals });
+  assert.deepEqual(second.actions.filter(action => action.type === 'build').map(action => [action.floor, action.col]), [[2, 2]]);
+  await second.stop();
+});
+
+test('启动时读取到已完成的目标进度会清除并开始新一轮', async () => {
+  let stored = { room: 'storage', trainStat: null, startFloor: 1 };
+  const removed = [];
+  const storage = {
+    async get(keys) {
+      const list = Array.isArray(keys) ? keys : [keys];
+      return Object.fromEntries(list.map(key => [key, key === 'shelterTargetProgress' ? structuredClone(stored) : undefined]));
+    },
+    async set(values) {
+      if ('shelterTargetProgress' in values) stored = structuredClone(values.shelterTargetProgress);
+    },
+    async remove(key) {
+      if (key === 'shelterTargetProgress') { stored = null; removed.push(key); }
+    }
+  };
+  const state = view([], [room(1, 'elevator', { floor: 1, col: 1 }),
+    room(2, 'storage', { floor: 1, col: 2 }), room(3, 'elevator', { floor: 2, col: 1 })],
+  { depth: 2, resources: { scrap: 10000 } });
+  const result = await run(state, { target: true, targetRoom: 'storage', targetCount: 1 },
+    { globals: { chrome: { storage: { local: storage } } } });
+  assert.deepEqual(result.actions.filter(action => action.type === 'build').map(action => [action.floor, action.col]), [[2, 2]]);
+  assert.ok(removed.includes('shelterTargetProgress'));
+  assert.equal(result.task.targetProgress.startFloor, 2);
+  assert.ok(result.task.logs.some(line => line.includes('上次目标已完成')), result.task.logs.join('\n'));
+  await result.stop();
+});
+
 test('目标建造回包报错但游戏已开始施工时按成功记录，不再封锁五分钟', async () => {
   const state = view([], [room(1, 'elevator', { floor: 1, col: 1 })],
     { depth: 1, resources: { scrap: 10000 } });

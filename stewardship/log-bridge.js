@@ -25,6 +25,8 @@
     if (data.type === 'target-progress') {
       if (data.progress && typeof data.progress === 'object') {
         chrome.storage.local.set({ shelterTargetProgress: data.progress }).catch(() => {});
+      } else {
+        chrome.storage.local.remove('shelterTargetProgress').catch(() => {});
       }
       return;
     }

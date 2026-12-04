@@ -40,7 +40,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
   if (craftOutfitsEnabled && craftOutfitStat && craftOutfitStat !== 'auto' && !outfitStats.includes(craftOutfitStat)) throw new Error('自动造服装款式无效');
   if (dismissStatEnabled && !Object.hasOwn(statLabels, dismissStatKey)) throw new Error('请选择单项遣散的指定属性');
   if (dismissStatEnabled && (!Number.isInteger(dismissStat) || dismissStat < 1 || dismissStat > 10)) throw new Error('单项属性遣散阈值必须为 1–10 的整数');
-  const task = { running: true, cycleRunning: true, trainingOptions, parentReturns: previous?.parentReturns ?? [], stopRequested: false, intervalSeconds, rescueEnabled, rescueMode, rescueCount, recallEvents, dismissEnabled, dismissTotal, dismissStatEnabled, dismissStatKey, dismissStat, godEnabled, birthEnabled: Boolean(birthEnabled), questEnabled: Boolean(questEnabled), upgradeEnabled: Boolean(upgradeEnabled), upgradeDigEnabled: Boolean(upgradeDigEnabled), craftOutfitsEnabled: Boolean(craftOutfitsEnabled), craftMultiEnabled: Boolean(craftMultiEnabled), craftOutfitStat: craftOutfitStat === 'auto' || outfitStats.includes(craftOutfitStat) ? craftOutfitStat : '', targetEnabled: Boolean(targetEnabled), targetRoom: String(targetRoom || ''), targetCount: Number(targetCount) || 0, targetStat: ['str', 'per', 'end', 'cha', 'int', 'agi', 'lck'].includes(targetStat) ? targetStat : 'str', targetProgress: previous?.targetProgress ?? targetProgress ?? null, targetBlockedUntil: previous?.targetBlockedUntil ?? 0, targetBlockedReason: previous?.targetBlockedReason ?? '', upgradeOrder: typeof normalizeShelterUpgradeOrder === 'function' ? normalizeShelterUpgradeOrder(upgradeOrder) : [], upgradeBlocked: previous?.upgradeBlocked ?? {}, upgradingRooms: previous?.upgradingRooms ?? {}, craftBlocked: previous?.craftBlocked ?? {}, lastDigFloor: previous?.lastDigFloor ?? null, logs: previous?.logs ?? [], message: '正在开启托管…', nextAt: null, pendingDispatch: previous?.pendingDispatch ?? {}, newcomers: previous?.newcomers ?? [], knownIds: previous?.knownIds ?? null, deployments: previous?.deployments ?? {}, autoParents: previous?.autoParents ?? [], autoAssigned: previous?.autoAssigned ?? [], autoPairs: previous?.autoPairs ?? [], pairAttempts: previous?.pairAttempts ?? {}, pairFailedUntil: previous?.pairFailedUntil ?? {}, recentEvictions: previous?.recentEvictions ?? {}, pairLogAt: previous?.pairLogAt ?? {}, evictCounts: previous?.evictCounts ?? {}, evictHoldUntil: previous?.evictHoldUntil ?? {}, recentMoves: previous?.recentMoves ?? {}, pendingWorkBlocked: previous?.pendingWorkBlocked ?? {}, pendingWorkDone: previous?.pendingWorkDone ?? {}, dormWorkHold: previous?.dormWorkHold ?? {}, reuniteAt: previous?.reuniteAt ?? {}, gateHold: previous?.gateHold ?? {}, questRetries: previous?.questRetries ?? {}, questWeek: previous?.questWeek ?? null, questDone: previous?.questDone ?? [], questStartBlocked: previous?.questStartBlocked ?? {}, questLogAt: previous?.questLogAt ?? {}, questDoneNotice: previous?.questDoneNotice ?? false };
+  const task = { running: true, cycleRunning: true, trainingOptions, parentReturns: previous?.parentReturns ?? [], stopRequested: false, intervalSeconds, rescueEnabled, rescueMode, rescueCount, recallEvents, dismissEnabled, dismissTotal, dismissStatEnabled, dismissStatKey, dismissStat, godEnabled, birthEnabled: Boolean(birthEnabled), questEnabled: Boolean(questEnabled), upgradeEnabled: Boolean(upgradeEnabled), upgradeDigEnabled: Boolean(upgradeDigEnabled), craftOutfitsEnabled: Boolean(craftOutfitsEnabled), craftMultiEnabled: Boolean(craftMultiEnabled), craftOutfitStat: craftOutfitStat === 'auto' || outfitStats.includes(craftOutfitStat) ? craftOutfitStat : '', targetEnabled: Boolean(targetEnabled), targetRoom: String(targetRoom || ''), targetCount: Number(targetCount) || 0, targetStat: ['str', 'per', 'end', 'cha', 'int', 'agi', 'lck'].includes(targetStat) ? targetStat : 'str', targetProgress: previous?.targetProgress ?? targetProgress ?? null, targetCompleted: false, targetResumeChecked: false, targetBlockedUntil: previous?.targetBlockedUntil ?? 0, targetBlockedReason: previous?.targetBlockedReason ?? '', upgradeOrder: typeof normalizeShelterUpgradeOrder === 'function' ? normalizeShelterUpgradeOrder(upgradeOrder) : [], upgradeBlocked: previous?.upgradeBlocked ?? {}, upgradingRooms: previous?.upgradingRooms ?? {}, craftBlocked: previous?.craftBlocked ?? {}, lastDigFloor: previous?.lastDigFloor ?? null, logs: previous?.logs ?? [], message: '正在开启托管…', nextAt: null, pendingDispatch: previous?.pendingDispatch ?? {}, newcomers: previous?.newcomers ?? [], knownIds: previous?.knownIds ?? null, deployments: previous?.deployments ?? {}, autoParents: previous?.autoParents ?? [], autoAssigned: previous?.autoAssigned ?? [], autoPairs: previous?.autoPairs ?? [], pairAttempts: previous?.pairAttempts ?? {}, pairFailedUntil: previous?.pairFailedUntil ?? {}, recentEvictions: previous?.recentEvictions ?? {}, pairLogAt: previous?.pairLogAt ?? {}, evictCounts: previous?.evictCounts ?? {}, evictHoldUntil: previous?.evictHoldUntil ?? {}, recentMoves: previous?.recentMoves ?? {}, pendingWorkBlocked: previous?.pendingWorkBlocked ?? {}, pendingWorkDone: previous?.pendingWorkDone ?? {}, dormWorkHold: previous?.dormWorkHold ?? {}, reuniteAt: previous?.reuniteAt ?? {}, gateHold: previous?.gateHold ?? {}, questRetries: previous?.questRetries ?? {}, questWeek: previous?.questWeek ?? null, questDone: previous?.questDone ?? [], questStartBlocked: previous?.questStartBlocked ?? {}, questLogAt: previous?.questLogAt ?? {}, questDoneNotice: previous?.questDoneNotice ?? false };
   // 游戏每 10 分钟结算一次感情，临时配对至少要撑过一次结算；2 分钟太短，
   // 服务端换房后扩展会提前放弃，随后又把两人搬回宿舍，造成来回切换。
   const pairGraceMs = 12 * 60000;
@@ -129,14 +129,19 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     }
   };
   // 目标进度同时写入扩展存储；注入环境拿不到 storage API 时交给日志桥接保存。
+  // progress 为 null 表示目标已完成，删除旧进度，下一次开启会开始新一轮。
   const saveTargetProgress = async progress => {
-    if (!progress) return;
     let saved = false;
     if (logStorage) {
-      try { await logStorage.set({ shelterTargetProgress: progress }); saved = true; } catch {}
+      try {
+        if (progress) await logStorage.set({ shelterTargetProgress: progress });
+        else if (typeof logStorage.remove === 'function') await logStorage.remove('shelterTargetProgress');
+        else await logStorage.set({ shelterTargetProgress: null });
+        saved = true;
+      } catch {}
     }
     if (!saved) {
-      try { globalThis.window?.postMessage({ src: 'fengbao-shelter-log', type: 'target-progress', progress }, globalThis.location?.origin ?? '*'); } catch {}
+      try { globalThis.window?.postMessage({ src: 'fengbao-shelter-log', type: 'target-progress', progress: progress || null }, globalThis.location?.origin ?? '*'); } catch {}
     }
   };
   // “暂无空位、原地等待”这类状态每 30 秒都会重复出现；按居民节流，
@@ -1588,7 +1593,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
   // 目标建造：从最早的纯电梯空楼层开始，按格连续建指定房间。
   // 目标未完成时暂停普通房间升级；施工位满时等待。
   async function autoBuildTarget() {
-    if (!task.targetEnabled) return false;
+    if (!task.targetEnabled || task.targetCompleted) return false;
     if (typeof shelterTargetStatus !== 'function') throw new Error('目标建造脚本未加载，请重新打开扩展面板');
     const room = task.targetRoom;
     const count = Math.max(0, Math.floor(Number(task.targetCount) || 0));
@@ -1599,6 +1604,21 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     }
     const trainStat = room === 'training' ? task.targetStat : null;
     let progress = task.targetProgress;
+    // 启动时保存的旧进度可能已经完成（例如上次建完一批后没有清除）。
+    // 直接沿用会按旧进度把新目标判成“已完成”，这里清除旧进度，按当前设置重新开始。
+    if (progress && !task.targetResumeChecked && progress.room === room &&
+        (progress.trainStat ?? null) === trainStat) {
+      const floor = Number(progress.startFloor);
+      const resumed = Number.isInteger(floor) && floor >= 1 && floor <= Number(view.state.depth)
+        ? shelterTargetStatus(view, { room, count, trainStat, startFloor: floor }) : null;
+      if (resumed?.complete) {
+        task.targetProgress = null;
+        progress = null;
+        await saveTargetProgress(null);
+        log(`目标建造：上次目标已完成，开始新一轮 ${count} 格${shelterUpgradeLabels[room] ?? room}。`);
+      }
+    }
+    task.targetResumeChecked = true;
     if (!progress || progress.room !== room || (progress.trainStat ?? null) !== trainStat ||
         !Number.isInteger(Number(progress.startFloor)) || Number(progress.startFloor) < 1 ||
         Number(progress.startFloor) > Number(view.state.depth)) {
@@ -1621,6 +1641,10 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     if (!status.configured) return false;
     if (status.complete) {
       logQuiet(`target:done:${room}:${count}:${progress.startFloor}`, `目标建造：${count} 格${shelterUpgradeLabels[room] ?? room}已完成。`, 30 * 60000);
+      // 完成后清除持久化进度；本次托管不再自动开始下一轮，重新开启时按当前设置新建目标。
+      task.targetCompleted = true;
+      task.targetProgress = null;
+      await saveTargetProgress(null);
       return false;
     }
     if (status.cells >= count && status.activeCells > 0) {
@@ -1716,7 +1740,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
   }
   // 目标开启且未完成时，即使调用方传入的 targetActive 失真，也不开始普通房间升级。
   function targetIncomplete() {
-    if (!task.targetEnabled) return false;
+    if (!task.targetEnabled || task.targetCompleted) return false;
     const room = task.targetRoom;
     const count = Math.max(0, Math.floor(Number(task.targetCount) || 0));
     if (!room || count < 1 || !shelterTargetBuildable.includes(room)) return false;
