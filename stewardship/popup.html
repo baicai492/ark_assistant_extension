@@ -92,10 +92,10 @@
       </section>
     </details>
     <details id="target-section" class="feature">
-      <summary><input id="target-enabled" type="checkbox" aria-label="启用目标建造"><span>目标建造</span><button class="help-button" type="button" aria-label="目标建造说明" title="目标建造默认不勾选，不要求开启自动升级。勾选后选择建筑和格数：从最早只有电梯的空楼层开始连续建造（每层最多 6 格，相邻同类同级自动合并，最宽 6 格，按格数计数，每次检查按空余施工位开始，最多三格）；目标完成前暂停普通升级，施工位都被占用时等任意一个空出就继续建造，事件处理中也继续建造；进度保存在扩展本地，重新开启会接着建。">?</button></summary>
+      <summary><input id="target-enabled" type="checkbox" aria-label="启用目标建造"><span>目标建造</span><button class="help-button" type="button" aria-label="目标建造说明" title="目标建造默认不勾选，不要求开启自动升级。先在下方添加要建的建筑和格数，可以添加多项，按上→下顺序逐项建造：每项从最早只有电梯的空楼层开始连续建造（每层最多 6 格，相邻同类同级自动合并，最宽 6 格，按格数计数，每次检查按空余施工位开始，最多三格），一项全部建完后自动接着建下一项。训练室可以单独选择训练属性。目标全部完成前暂停普通升级，施工位都被占用时等任意一个空出就继续建造，事件处理中也继续建造。队列和进度保存在扩展本地，托管中重新开启会接着建；队列全部完成时自动清除进度，再次开启会按当前队列从新的空楼层开始新一轮。">?</button></summary>
       <section class="feature-options" aria-label="目标建造设置">
         <div class="option-row">
-          <select id="target-room" aria-label="目标建筑" required>
+          <select id="target-room" aria-label="目标建筑">
             <option value="" disabled selected>选择建筑</option>
             <option value="power">发电站</option>
             <option value="diner">餐厅</option>
@@ -111,12 +111,9 @@
             <option value="radio">电台</option>
             <option value="sorter">垃圾分拣站</option>
           </select>
-          <input id="target-count" type="number" aria-label="目标建造格数" min="1" step="1" value="12" required>
+          <input id="target-count" type="number" aria-label="目标建造格数" min="1" step="1" value="12">
           <span>格</span>
-        </div>
-        <div class="option-row" id="target-stat-row" hidden>
-          <span>训练属性</span>
-          <select id="target-stat" aria-label="目标训练属性">
+          <select id="target-stat" aria-label="目标训练属性" hidden>
             <option value="str">力量</option>
             <option value="per">感知</option>
             <option value="end">耐力</option>
@@ -125,8 +122,11 @@
             <option value="agi">敏捷</option>
             <option value="lck">幸运</option>
           </select>
+          <button id="target-add" type="button">加入队列</button>
         </div>
-        <p class="note" id="target-note">目标建造从最早只有电梯的空楼层开始，按格连续建到指定数量；每层最多 6 格，相邻同类同级会自动合并（最宽 6 格）。目标完成前暂停房间升级；施工位都占用时，等任意一个空出就继续建造；事件处理中也继续建造。目标进度保存在扩展本地，托管中重新开启会接着建；目标完成时自动清除进度，再次开启会从新的空楼层开始新一轮。</p>
+        <p class="note">建造队列（上→下），可用 ↑↓ 调整顺序，✕ 删除：</p>
+        <ol id="target-queue" aria-label="目标建造队列"></ol>
+        <p class="note" id="target-note">目标建造按队列顺序逐项进行，每项建满指定格数后自动接着建下一项；每层最多 6 格，相邻同类同级会自动合并（最宽 6 格）。目标完成前暂停房间升级；施工位都占用时，等任意一个空出就继续建造；事件处理中也继续建造。队列和进度保存在扩展本地，托管中重新开启会接着建；队列全部完成时自动清除进度，再次开启会从头开始新一轮。</p>
       </section>
     </details>
     <div class="actions"><button id="toggle" disabled>开启</button></div>

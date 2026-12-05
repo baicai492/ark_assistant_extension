@@ -88,7 +88,8 @@ async function run(initial, options = {}, hooks = {}) {
     options.rescue ?? false, options.mode ?? 'auto', options.god ?? false, options.birth ?? false, options.quest ?? false,
     options.training ?? {}, options.upgrade ?? false, options.dig ?? false, options.upgradeOrder ?? [], options.craft ?? false,
     options.target ?? false, options.targetRoom ?? '', options.targetCount ?? 0, options.targetStat ?? 'str', options.population ?? {},
-    options.targetProgress ?? null, options.craftMulti ?? false, options.craftStat ?? '');
+    options.targetProgress ?? null, options.craftMulti ?? false, options.craftStat ?? '',
+    options.targetQueue ?? []);
   await settle();
   const task = context.__fengbaoShelterAuto;
   assert.ok(task, '托管任务已创建');
@@ -868,21 +869,24 @@ test('目标进度从扩展存储恢复，重启后不从新的空楼层重算',
 });
 
 test('目标完成后清除进度并不再自动重开，重新开启后按新空楼层开始', async () => {
-  let stored = null;
   const removed = [];
-  const storage = {
-    async get(keys) {
-      const list = Array.isArray(keys) ? keys : [keys];
-      return Object.fromEntries(list.map(key => [key, key === 'shelterTargetProgress' ? structuredClone(stored) : undefined]));
-    },
-    async set(values) {
-      if ('shelterTargetProgress' in values) stored = structuredClone(values.shelterTargetProgress);
-    },
-    async remove(key) {
-      if (key === 'shelterTargetProgress') { stored = null; removed.push(key); }
-    }
+  const storage = () => {
+    const store = { value: null };
+    return { store, api: {
+      async get(keys) {
+        const list = Array.isArray(keys) ? keys : [keys];
+        return Object.fromEntries(list.map(key => [key, key === 'shelterTargetProgress' ? structuredClone(store.value) : undefined]));
+      },
+      async set(values) {
+        if ('shelterTargetProgress' in values) store.value = structuredClone(values.shelterTargetProgress);
+      },
+      async remove(key) {
+        if (key === 'shelterTargetProgress') { store.value = null; removed.push(key); }
+      }
+    } };
   };
-  const globals = { chrome: { storage: { local: storage } } };
+  const { store, api } = storage();
+  const globals = { chrome: { storage: { local: api } } };
   const first = await run(view([], [room(1, 'elevator', { floor: 1, col: 1 }),
     room(2, 'elevator', { floor: 2, col: 1 })], { depth: 2, resources: { scrap: 10000 } }),
   { target: true, targetRoom: 'power', targetCount: 1 }, { globals });
@@ -891,7 +895,7 @@ test('目标完成后清除进度并不再自动重开，重新开启后按新�
   assert.equal(first.task.targetCompleted, true);
   assert.equal(first.task.targetProgress, null);
   assert.ok(removed.includes('shelterTargetProgress'));
-  assert.equal(stored, null);
+  assert.equal(store.value, null);
   const built = first.actions.filter(action => action.type === 'build').length;
   await first.tick(30000);
   assert.equal(first.actions.filter(action => action.type === 'build').length, built, '完成后的本次托管不再自动开始下一轮');
@@ -927,7 +931,88 @@ test('启动时读取到已完成的目标进度会清除并开始新一轮', as
   assert.deepEqual(result.actions.filter(action => action.type === 'build').map(action => [action.floor, action.col]), [[2, 2]]);
   assert.ok(removed.includes('shelterTargetProgress'));
   assert.equal(result.task.targetProgress.startFloor, 2);
-  assert.ok(result.task.logs.some(line => line.includes('上次目标已完成')), result.task.logs.join('\n'));
+  assert.ok(result.task.logs.some(line => line.includes('上次队列已完成')), result.task.logs.join('\n'));
+  await result.stop();
+});
+
+test('目标建造队列逐项建造，一项建满后自动接着下一项', async () => {
+  const state = view([], [room(1, 'elevator', { floor: 1, col: 1 }),
+    room(2, 'elevator', { floor: 2, col: 1 })],
+  { depth: 10, resources: { scrap: 100000 } });
+  const result = await run(state, { target: true, targetQueue: [
+    { room: 'power', count: 1, trainStat: null },
+    { room: 'training', count: 2, trainStat: 'per' }
+  ] });
+  assert.equal(result.task.targetIndex, 0);
+  // 第一项只有 1 格，本轮施工位未满也只建这一项。
+  const builds = () => result.actions.filter(action => action.type === 'build');
+  assert.deepEqual(builds().map(action => action.room), ['power']);
+  await result.tick(3600000);
+  assert.equal(result.task.targetIndex, 1);
+  assert.ok(result.task.logs.some(line => line.includes('队列第 1/2 项')), result.task.logs.join('\n'));
+  assert.deepEqual(builds().slice(1).map(action => [action.floor, action.room, action.trainStat]),
+    [[2, 'training', 'per'], [2, 'training', 'per']]);
+  await result.tick(3600000);
+  assert.equal(result.task.targetCompleted, true);
+  assert.ok(result.task.logs.some(line => line.includes('建造队列已全部完成')), result.task.logs.join('\n'));
+  await result.stop();
+});
+
+test('目标建造队列暂无空楼层时，重启后从下一项继续', async () => {
+  let stored = null;
+  const storage = {
+    async get(keys) {
+      const list = Array.isArray(keys) ? keys : [keys];
+      return Object.fromEntries(list.map(key => [key, key === 'shelterTargetProgress' ? structuredClone(stored) : undefined]));
+    },
+    async set(values) {
+      if ('shelterTargetProgress' in values) stored = structuredClone(values.shelterTargetProgress);
+    },
+    async remove(key) { if (key === 'shelterTargetProgress') stored = null; }
+  };
+  const queue = [{ room: 'power', count: 1, trainStat: null }, { room: 'storage', count: 1, trainStat: null }];
+  // 第 1 层已建好第一项且没有其他空楼层：队列推进到第二项后等待挖层。
+  const state = view([], [room(1, 'elevator', { floor: 1, col: 1 }), room(2, 'power', { floor: 1, col: 2 })],
+    { depth: 1, resources: { scrap: 10000 } });
+  const first = await run(state, { target: true, targetQueue: queue,
+    targetProgress: { room: 'power', trainStat: null, startFloor: 1, queueIndex: 0 } },
+    { globals: { chrome: { storage: { local: storage } } } });
+  assert.equal(first.task.targetIndex, 1);
+  assert.equal(first.task.targetCompleted, false);
+  assert.deepEqual(plain(stored), { queueIndex: 1 });
+  assert.equal(first.actions.filter(action => action.type === 'build').length, 0);
+  await first.stop();
+  // 挖出新楼层后重开，直接从第二项（仓库）开始，不重复第一项。
+  const second = await run(view([], [room(1, 'elevator', { floor: 1, col: 1 }), room(2, 'power', { floor: 1, col: 2 }),
+    room(3, 'elevator', { floor: 2, col: 1 })], { depth: 2, resources: { scrap: 10000 } }),
+  { target: true, targetQueue: queue }, { globals: { chrome: { storage: { local: storage } } } });
+  assert.equal(second.task.targetIndex, 1);
+  assert.deepEqual(second.actions.filter(action => action.type === 'build').map(action => [action.room, action.floor, action.col]),
+    [['storage', 2, 2]]);
+  assert.ok(!second.task.logs.some(line => line.includes('从第 1 层开始建 1 格发电站')), second.task.logs.join('\n'));
+  await second.stop();
+});
+
+test('目标建造队列的全部完成进度重启后从头开始新一轮', async () => {
+  let stored = { queueIndex: 2 };
+  const storage = {
+    async get(keys) {
+      const list = Array.isArray(keys) ? keys : [keys];
+      return Object.fromEntries(list.map(key => [key, key === 'shelterTargetProgress' ? structuredClone(stored) : undefined]));
+    },
+    async set(values) { if ('shelterTargetProgress' in values) stored = structuredClone(values.shelterTargetProgress); },
+    async remove(key) { if (key === 'shelterTargetProgress') stored = null; }
+  };
+  const queue = [{ room: 'power', count: 1, trainStat: null }, { room: 'storage', count: 1, trainStat: null }];
+  // 上次队列两项都已建好；这次重新开启后从第一项开始新一轮。
+  const result = await run(view([], [room(1, 'elevator', { floor: 1, col: 1 }), room(2, 'power', { floor: 1, col: 2 }),
+    room(3, 'storage', { floor: 1, col: 3 }), room(4, 'elevator', { floor: 2, col: 1 })],
+  { depth: 2, resources: { scrap: 10000 } }),
+  { target: true, targetQueue: queue }, { globals: { chrome: { storage: { local: storage } } } });
+  assert.equal(result.task.targetIndex, 0);
+  assert.deepEqual(result.actions.filter(action => action.type === 'build').map(action => [action.room, action.floor, action.col]),
+    [['power', 2, 2]]);
+  assert.ok(result.task.logs.some(line => line.includes('队列第 1/2 项，从第 2 层开始建 1 格发电站')), result.task.logs.join('\n'));
   await result.stop();
 });
 
@@ -982,7 +1067,7 @@ test('注入环境没有 storage API 时通过日志桥接保存目标进度', a
     { globals: { window: { postMessage: (message, origin) => messages.push({ message, origin }) } } });
   const saved = messages.map(item => item.message).find(message => message?.type === 'target-progress');
   assert.ok(saved, '应向日志桥接发送目标进度');
-  assert.deepEqual(plain(saved.progress), { room: 'storage', trainStat: null, startFloor: 1 });
+  assert.deepEqual(plain(saved.progress), { room: 'storage', trainStat: null, startFloor: 1, queueIndex: 0 });
   assert.ok(messages.every(item => item.origin === 'https://game.arkengine.me'));
   await result.stop();
 });

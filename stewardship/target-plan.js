@@ -7,6 +7,30 @@ function shelterTargetNormalizeTrainStat(value) {
   return shelterTargetTrainStats.includes(value) ? value : 'str';
 }
 
+// 规范化建造队列：保留合法项，训练室统一训练属性；队列为空时兼容旧的单项配置。
+function shelterTargetNormalizeQueue(items, legacy = {}) {
+  const queue = [];
+  for (const item of Array.isArray(items) ? items : []) {
+    const room = String(item?.room || '');
+    const count = Math.floor(Number(item?.count));
+    if (!shelterTargetBuildable.includes(room) || !Number.isInteger(count) || count < 1) continue;
+    queue.push({
+      room,
+      count,
+      trainStat: room === 'training' ? shelterTargetNormalizeTrainStat(item?.trainStat) : null,
+    });
+  }
+  if (queue.length) return queue;
+  const room = String(legacy?.room || '');
+  const count = Math.floor(Number(legacy?.count));
+  if (!shelterTargetBuildable.includes(room) || !Number.isInteger(count) || count < 1) return [];
+  return [{
+    room,
+    count,
+    trainStat: room === 'training' ? shelterTargetNormalizeTrainStat(legacy?.trainStat) : null,
+  }];
+}
+
 function shelterTargetRoomMatches(room, roomType, trainStat) {
   if (!room || room.type !== roomType) return false;
   if (roomType === 'training' && (room.trainStat ?? null) !== (trainStat ?? 'str')) return false;

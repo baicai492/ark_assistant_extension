@@ -52,7 +52,8 @@ const targetEnabled = document.querySelector('#target-enabled');
 const targetRoom = document.querySelector('#target-room');
 const targetCount = document.querySelector('#target-count');
 const targetStat = document.querySelector('#target-stat');
-const targetStatRow = document.querySelector('#target-stat-row');
+const targetAdd = document.querySelector('#target-add');
+const targetQueueList = document.querySelector('#target-queue');
 const upgradeOrderList = document.querySelector('#upgrade-order');
 const toggle = document.querySelector('#toggle');
 const status = document.querySelector('#status');
@@ -136,6 +137,95 @@ function moveUpgrade(key, delta) {
   chrome.storage.local.set({ shelterUpgradeOrder: upgradeOrder }).catch(() => {});
 }
 
+// 目标建造队列：逐项保存建筑、格数和训练属性，按上→下顺序由托管依次建造。
+const targetRoomLabels = {
+  power: '发电站', diner: '餐厅', water: '净水站', scrap: '废料回收站', quarters: '宿舍', storage: '仓库',
+  medbay: '医务室', training: '训练室', workshop: '零件工坊', armory: '武器工坊', tailor: '服装工坊',
+  radio: '电台', sorter: '垃圾分拣站'
+};
+const targetStatLabels = { str: '力量', per: '感知', end: '耐力', cha: '魅力', int: '智力', agi: '敏捷', lck: '幸运' };
+let targetQueue = [], targetQueueSignature = '';
+function normalizeTargetQueue(items) {
+  const result = [];
+  for (const item of Array.isArray(items) ? items : []) {
+    const room = String(item?.room || '');
+    const count = Math.floor(Number(item?.count));
+    if (!Object.hasOwn(targetRoomLabels, room) || !Number.isInteger(count) || count < 1) continue;
+    result.push({ room, count, trainStat: room === 'training' && Object.hasOwn(targetStatLabels, item.trainStat) ? item.trainStat : room === 'training' ? 'str' : null });
+  }
+  return result;
+}
+function targetQueueText(items = targetQueue) {
+  return JSON.stringify(items.map(item => ({ room: item.room, count: item.count, trainStat: item.trainStat })));
+}
+function renderTargetQueue() {
+  const signature = targetQueueText();
+  if (signature === targetQueueSignature && targetQueueList.children.length) { updateOptions(); return; }
+  targetQueueSignature = signature;
+  const fragment = document.createDocumentFragment();
+  targetQueue.forEach((entry, index) => {
+    const item = document.createElement('li');
+    item.dataset.index = index;
+    const label = document.createElement('span');
+    label.className = 'order-label';
+    label.textContent = `${entry.count} 格${targetRoomLabels[entry.room]}${entry.room === 'training' ? `（${targetStatLabels[entry.trainStat]}）` : ''}`;
+    const up = document.createElement('button');
+    up.type = 'button';
+    up.className = 'order-button';
+    up.textContent = '↑';
+    up.setAttribute('aria-label', `上移第 ${index + 1} 项${targetRoomLabels[entry.room]}`);
+    up.addEventListener('click', () => moveTargetQueue(index, -1));
+    const down = document.createElement('button');
+    down.type = 'button';
+    down.className = 'order-button';
+    down.textContent = '↓';
+    down.setAttribute('aria-label', `下移第 ${index + 1} 项${targetRoomLabels[entry.room]}`);
+    down.addEventListener('click', () => moveTargetQueue(index, 1));
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'order-button';
+    remove.textContent = '✕';
+    remove.setAttribute('aria-label', `删除第 ${index + 1} 项${targetRoomLabels[entry.room]}`);
+    remove.addEventListener('click', () => removeTargetQueue(index));
+    item.append(label, up, down, remove);
+    fragment.append(item);
+  });
+  targetQueueList.replaceChildren(fragment);
+  updateOptions();
+}
+function saveTargetQueue() {
+  // 与升级顺序相同：面板配置单独存放在扩展本地，重开面板后恢复。
+  chrome.storage.local.set({ shelterTargetQueue: structuredClone(targetQueue) }).catch(() => {});
+  targetQueueSignature = '';
+  renderTargetQueue();
+}
+function addTargetQueue() {
+  if (running) return;
+  const room = targetRoom.value;
+  const count = Math.floor(Number(targetCount.value));
+  if (!Object.hasOwn(targetRoomLabels, room) || !Number.isInteger(count) || count < 1 || targetCount.validity?.valid === false) {
+    status.textContent = '请选择目标建筑并填写正整数格数。';
+    return;
+  }
+  targetQueue.push({ room, count, trainStat: room === 'training' ? targetStat.value : null });
+  saveTargetQueue();
+  status.textContent = `已加入建造队列：${count} 格${targetRoomLabels[room]}。`;
+}
+function moveTargetQueue(index, delta) {
+  if (running) return;
+  const to = index + delta;
+  if (index < 0 || to < 0 || to >= targetQueue.length) return;
+  const [entry] = targetQueue.splice(index, 1);
+  targetQueue.splice(to, 0, entry);
+  saveTargetQueue();
+}
+function removeTargetQueue(index) {
+  if (running) return;
+  if (index < 0 || index >= targetQueue.length) return;
+  targetQueue.splice(index, 1);
+  saveTargetQueue();
+}
+
 clearLogs.addEventListener('click', async () => {
   // 同时清掉页面里的内存日志，避免刷新间隔内又作为兜底显示出来。
   await chrome.scripting.executeScript({ target: { tabId }, func: async () => {
@@ -205,7 +295,12 @@ function updateOptions() {
   targetRoom.disabled = running || !targetEnabled.checked;
   targetCount.disabled = running || !targetEnabled.checked;
   targetStat.disabled = running || !targetEnabled.checked || targetRoom.value !== 'training';
-  targetStatRow.hidden = targetRoom.value !== 'training';
+  targetStat.hidden = targetRoom.value !== 'training';
+  targetAdd.disabled = running || !targetEnabled.checked;
+  // 队列项在运行中锁定，停止后可继续调整、删除或添加。
+  [...targetQueueList.children].forEach((item, index) => item.querySelectorAll('button').forEach((button, slot) => {
+    button.disabled = running || !targetEnabled.checked || (slot === 0 && index === 0) || (slot === 1 && index === targetQueueList.children.length - 1);
+  }));
   // 第一项不能上移、最后一项不能下移；运行中顺序已锁定。
   [...upgradeOrderList.children].forEach((item, index) => {
     const [up, down] = item.querySelectorAll('button');
@@ -234,6 +329,13 @@ for (const [section, checkbox] of [[rescueSection, rescueEnabled], [dismissSecti
 for (const radio of [rescueAuto, rescueWorkers, dismissEnabled, dismissStatEnabled]) radio.addEventListener('change', updateOptions);
 upgradeCraftEnabled.addEventListener('change', updateOptions);
 targetRoom.addEventListener('change', updateOptions);
+targetAdd.addEventListener('click', addTargetQueue);
+// 输入格数后按回车直接加入队列，不提交整个托管表单。
+targetCount.addEventListener('keydown', event => {
+  if (event.key !== 'Enter') return;
+  event.preventDefault();
+  addTargetQueue();
+});
 godEnabled.addEventListener('change', () => {
   if (godEnabled.checked) {
     godCycle = null;
@@ -293,7 +395,7 @@ async function refresh() {
   clearTimeout(polling);
   const [result] = await chrome.scripting.executeScript({ target: { tabId }, func: () => {
     const task = globalThis.__fengbaoShelterAuto;
-    return task ? { running: task.running, stopRequested: task.stopRequested, intervalSeconds: task.intervalSeconds, rescueEnabled: task.rescueEnabled, rescueMode: task.rescueMode, rescueCount: task.rescueCount, recallEvents: task.recallEvents, dismissEnabled: task.dismissEnabled, dismissTotal: task.dismissTotal, dismissStatEnabled: task.dismissStatEnabled, dismissStatKey: task.dismissStatKey, dismissStat: task.dismissStat, populationOptions: task.populationOptions, godEnabled: task.godEnabled, birthEnabled: task.birthEnabled, questEnabled: task.questEnabled, upgradeEnabled: task.upgradeEnabled, upgradeDigEnabled: task.upgradeDigEnabled, craftOutfitsEnabled: task.craftOutfitsEnabled, craftMultiEnabled: task.craftMultiEnabled, craftOutfitStat: task.craftOutfitStat, targetEnabled: task.targetEnabled, targetRoom: task.targetRoom, targetCount: task.targetCount, targetStat: task.targetStat, upgradeOrder: task.upgradeOrder, trainingOptions: task.trainingOptions, parentReturns: task.parentReturns, incidentSnapshot: task.incidentSnapshot, logs: task.logs, message: task.message, nextAt: task.nextAt } : null;
+    return task ? { running: task.running, stopRequested: task.stopRequested, intervalSeconds: task.intervalSeconds, rescueEnabled: task.rescueEnabled, rescueMode: task.rescueMode, rescueCount: task.rescueCount, recallEvents: task.recallEvents, dismissEnabled: task.dismissEnabled, dismissTotal: task.dismissTotal, dismissStatEnabled: task.dismissStatEnabled, dismissStatKey: task.dismissStatKey, dismissStat: task.dismissStat, populationOptions: task.populationOptions, godEnabled: task.godEnabled, birthEnabled: task.birthEnabled, questEnabled: task.questEnabled, upgradeEnabled: task.upgradeEnabled, upgradeDigEnabled: task.upgradeDigEnabled, craftOutfitsEnabled: task.craftOutfitsEnabled, craftMultiEnabled: task.craftMultiEnabled, craftOutfitStat: task.craftOutfitStat, targetEnabled: task.targetEnabled, targetRoom: task.targetRoom, targetCount: task.targetCount, targetStat: task.targetStat, targetQueue: task.targetQueue, upgradeOrder: task.upgradeOrder, trainingOptions: task.trainingOptions, parentReturns: task.parentReturns, incidentSnapshot: task.incidentSnapshot, logs: task.logs, message: task.message, nextAt: task.nextAt } : null;
   } });
   const task = result.result;
   running = Boolean(task?.running);
@@ -325,7 +427,19 @@ async function refresh() {
     upgradeCraftMultiEnabled.checked = Boolean(task.craftMultiEnabled);
     upgradeCraftStat.value = task.craftOutfitStat || '';
     targetEnabled.checked = Boolean(task.targetEnabled);
-    targetRoom.value = task.targetRoom || '';
+    // 运行中的队列以任务内存为准；旧任务没有队列时退回单项配置。
+    if (task.targetEnabled) {
+      let nextQueue = normalizeTargetQueue(task.targetQueue ?? []);
+      if (!nextQueue.length && task.targetRoom) {
+        nextQueue = normalizeTargetQueue([{ room: task.targetRoom, count: Number(task.targetCount) || 0, trainStat: task.targetStat }]);
+      }
+      if (targetQueueText(nextQueue) !== targetQueueText()) {
+        targetQueue = nextQueue;
+        targetQueueSignature = '';
+      }
+      renderTargetQueue();
+    }
+    if (task.targetRoom) targetRoom.value = task.targetRoom;
     targetCount.value = task.targetCount ?? 12;
     targetStat.value = task.targetStat ?? 'str';
     renderUpgradeOrder(task.upgradeOrder ?? defaultUpgradeOrder);
@@ -389,8 +503,11 @@ settings.addEventListener('submit', async event => {
         ? await chrome.storage.local.get('shelterTargetProgress').catch(() => ({}))
         : {};
       const shelterTargetProgress = storedTarget.shelterTargetProgress ?? null;
+      // 队列以面板列表为准；列表为空时兼容旧的单项配置，由托管脚本统一校验。
+      const targetItems = targetQueue.length ? normalizeTargetQueue(targetQueue)
+        : [{ room: targetRoom.value, count: Number(targetCount.value), trainStat: targetStat.value }];
       await chrome.scripting.executeScript({ target: { tabId }, files: ['stewardship/log-bridge.js', 'stewardship/upgrade-plan.js', 'stewardship/target-plan.js', 'workforce/planner.js', 'workforce/gear.js', 'stewardship/god-plan.js', 'stewardship/runner.js'] });
-      await chrome.scripting.executeScript({ target: { tabId }, func: (seconds, events, dismiss, total, statEnabled, statKey, stat, rescues, rescue, mode, god, birth, quest, training, upgrade, dig, order, craft, targetOn, room, count, targetTraining, population, storedTargetProgress, craftMulti, craftStat) => { startShelterAuto(seconds, events, dismiss, total, statEnabled, statKey, stat, rescues, rescue, mode, god, birth, quest, training, upgrade, dig, order, craft, targetOn, room, count, targetTraining, population, storedTargetProgress, craftMulti, craftStat); }, args: [Number(interval.value), Number(recall.value), dismissNewcomers.checked && dismissEnabled.checked, Number(dismissTotal.value), dismissNewcomers.checked && dismissStatEnabled.checked, dismissStatKey.value, Number(dismissStat.value), Number(rescueCount.value), rescueEnabled.checked, rescueAuto.checked ? 'auto' : 'workers', godEnabled.checked, birthEnabled.checked, questEnabled.checked, trainingOptions(), upgradeEnabled.checked, upgradeDigEnabled.checked, upgradeOrder, upgradeEnabled.checked && upgradeCraftEnabled.checked, targetEnabled.checked, targetRoom.value, Number(targetCount.value), targetStat.value, { enabled: populationEnabled.checked, total: Number(populationTotal.value), minIdle: Number(populationMinIdle.value) }, shelterTargetProgress, upgradeEnabled.checked && upgradeCraftEnabled.checked && upgradeCraftMultiEnabled.checked, upgradeEnabled.checked && upgradeCraftEnabled.checked ? upgradeCraftStat.value : ''] });
+      await chrome.scripting.executeScript({ target: { tabId }, func: (seconds, events, dismiss, total, statEnabled, statKey, stat, rescues, rescue, mode, god, birth, quest, training, upgrade, dig, order, craft, targetOn, room, count, targetTraining, population, storedTargetProgress, craftMulti, craftStat, targetItems) => { startShelterAuto(seconds, events, dismiss, total, statEnabled, statKey, stat, rescues, rescue, mode, god, birth, quest, training, upgrade, dig, order, craft, targetOn, room, count, targetTraining, population, storedTargetProgress, craftMulti, craftStat, targetItems); }, args: [Number(interval.value), Number(recall.value), dismissNewcomers.checked && dismissEnabled.checked, Number(dismissTotal.value), dismissNewcomers.checked && dismissStatEnabled.checked, dismissStatKey.value, Number(dismissStat.value), Number(rescueCount.value), rescueEnabled.checked, rescueAuto.checked ? 'auto' : 'workers', godEnabled.checked, birthEnabled.checked, questEnabled.checked, trainingOptions(), upgradeEnabled.checked, upgradeDigEnabled.checked, upgradeOrder, upgradeEnabled.checked && upgradeCraftEnabled.checked, targetEnabled.checked, targetRoom.value, Number(targetCount.value), targetStat.value, { enabled: populationEnabled.checked, total: Number(populationTotal.value), minIdle: Number(populationMinIdle.value) }, shelterTargetProgress, upgradeEnabled.checked && upgradeCraftEnabled.checked && upgradeCraftMultiEnabled.checked, upgradeEnabled.checked && upgradeCraftEnabled.checked ? upgradeCraftStat.value : '', targetItems] });
       chrome.runtime.sendMessage({ type: 'fengbao-shelter-log-watch', tabId, running: true }).catch(() => {});
     }
     await refresh();
@@ -403,6 +520,9 @@ settings.addEventListener('submit', async event => {
   tabId = tab.id;
   const stored = await chrome.storage.local.get('shelterUpgradeOrder').catch(() => ({}));
   renderUpgradeOrder(stored.shelterUpgradeOrder ?? defaultUpgradeOrder);
+  const storedQueue = await chrome.storage.local.get('shelterTargetQueue').catch(() => ({}));
+  targetQueue = normalizeTargetQueue(storedQueue.shelterTargetQueue);
+  renderTargetQueue();
   await initializeStewardshipSettings();
   await checkLogHost();
 })().catch(showError);

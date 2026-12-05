@@ -5,6 +5,7 @@ const vm = require('node:vm');
 const { test } = require('node:test');
 const html = fs.readFileSync(path.join(__dirname, 'popup.html'), 'utf8');
 const script = fs.readFileSync(path.join(__dirname, 'popup.js'), 'utf8');
+const plain = value => JSON.parse(JSON.stringify(value));
 const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(setImmediate); };
 async function popup({ task = null, saved, stored = {}, hostError = false } = {}) {
   class Element {
@@ -44,9 +45,10 @@ async function popup({ task = null, saved, stored = {}, hostError = false } = {}
     globalThis.__fengbaoShelterAuto = { running: true, intervalSeconds: args[0], recallEvents: args[1],
       dismissEnabled: args[2], dismissTotal: args[3], dismissStatEnabled: args[4], dismissStatKey: args[5], dismissStat: args[6],
       rescueCount: args[7], rescueEnabled: args[8], rescueMode: args[9], godEnabled: args[10], birthEnabled: args[11],
-      questEnabled: args[12], trainingOptions: args[13], upgradeEnabled: args[14], upgradeDigEnabled: args[15], upgradeOrder: args[16], craftOutfitsEnabled: args[17], craftMultiEnabled: args[24], craftOutfitStat: args[25], targetEnabled: args[18], targetRoom: args[19], targetCount: args[20], targetStat: args[21], populationOptions: args[22], logs: [], parentReturns: [], message: '运行中' };
+      questEnabled: args[12], trainingOptions: args[13], upgradeEnabled: args[14], upgradeDigEnabled: args[15], upgradeOrder: args[16], craftOutfitsEnabled: args[17], craftMultiEnabled: args[24], craftOutfitStat: args[25], targetEnabled: args[18], targetRoom: args[19], targetCount: args[20], targetStat: args[21], populationOptions: args[22], targetProgress: args[23], targetQueue: args[26], logs: [], parentReturns: [], message: '运行中' };
   }`, page);
   const context = vm.createContext({
+    structuredClone,
     document: { getElementById: id => elements.get(id), querySelector(selector) { assert.ok(elements.has(selector.slice(1)), selector); return elements.get(selector.slice(1)); },
       createElement: tag => new Element(tag), createDocumentFragment: () => new Element('fragment') },
     localStorage: { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) },
@@ -191,9 +193,72 @@ test('目标建造控件独立保存恢复，启动参数不挤占训练偏好�
   assert.equal(reopened.elements.get('target-stat').disabled, false);
   await reopened.elements.get('settings').emit('submit');
   assert.deepEqual(Array.from(reopened.page.selected.slice(18, 22)), [true, 'training', 12, 'agi']);
+  // 队列为空时兼容旧的单项配置，作为一项队列传给托管。
+  assert.deepEqual(plain(reopened.page.selected[26]), [{ room: 'training', count: 12, trainStat: 'agi' }]);
   assert.equal(reopened.page.selected[14], false);
   assert.deepEqual(JSON.parse(JSON.stringify(reopened.page.selected[13])), { trainCharisma: false, trainLuck: false });
   assert.deepEqual(JSON.parse(JSON.stringify(reopened.page.selected[23])), progress);
+});
+
+test('目标建造队列可添加、调整、删除并保存恢复，随启动参数传递', async () => {
+  const ui = await popup(); const get = id => ui.elements.get(id);
+  get('target-enabled').checked = true;
+  await get('target-enabled').emit('change');
+  assert.equal(get('target-add').disabled, false);
+  // 训练属性选择随建筑切换显示。
+  assert.equal(get('target-stat').hidden, true);
+  get('target-room').value = 'training';
+  await get('target-room').emit('change');
+  assert.equal(get('target-stat').hidden, false);
+  get('target-count').value = '6';
+  get('target-stat').value = 'per';
+  await get('target-add').emit('click');
+  get('target-room').value = 'storage';
+  await get('target-room').emit('change');
+  get('target-count').value = '12';
+  await get('target-add').emit('click');
+  const items = () => get('target-queue').children;
+  assert.equal(items().length, 2);
+  assert.equal(items()[0].children[0].textContent, '6 格训练室（感知）');
+  assert.equal(items()[1].children[0].textContent, '12 格仓库');
+  // 第一项不能上移，最后一项不能下移。
+  assert.equal(items()[0].children[1].disabled, true);
+  assert.equal(items()[1].children[2].disabled, true);
+  await items()[1].children[1].emit('click');
+  assert.equal(items()[0].children[0].textContent, '12 格仓库');
+  assert.deepEqual(plain(ui.store.shelterTargetQueue), [
+    { room: 'storage', count: 12, trainStat: null },
+    { room: 'training', count: 6, trainStat: 'per' }
+  ]);
+  await items()[0].children[3].emit('click');
+  assert.equal(items().length, 1);
+  // 非法格数不加入队列，并提示。
+  get('target-count').value = '0';
+  await get('target-add').emit('click');
+  assert.equal(items().length, 1);
+  assert.match(get('status').textContent, /正整数/);
+  // 重新打开面板恢复队列，启动托管时按队列顺序传递。
+  const reopened = await popup({ stored: ui.store });
+  assert.equal(reopened.elements.get('target-queue').children.length, 1);
+  assert.equal(reopened.elements.get('target-queue').children[0].children[0].textContent, '6 格训练室（感知）');
+  await reopened.elements.get('settings').emit('submit');
+  assert.deepEqual(plain(reopened.page.selected[26]), [{ room: 'training', count: 6, trainStat: 'per' }]);
+  // 运行中队列锁定，轮询显示任务中的队列。
+  assert.equal(reopened.elements.get('target-add').disabled, true);
+  assert.equal(reopened.elements.get('target-queue').children[0].children[3].disabled, true);
+});
+
+test('运行中面板按任务内存显示完整建造队列，不退回单项配置', async () => {
+  const task = { running: true, intervalSeconds: 600, recallEvents: 6, dismissTotal: 60,
+    targetEnabled: true, targetRoom: 'power', targetCount: 4, targetStat: 'str',
+    targetQueue: [{ room: 'power', count: 4, trainStat: null }, { room: 'training', count: 6, trainStat: 'agi' }],
+    parentReturns: [], logs: [] };
+  const ui = await popup({ task });
+  const items = ui.elements.get('target-queue').children;
+  assert.equal(items.length, 2);
+  assert.equal(items[0].children[0].textContent, '4 格发电站');
+  assert.equal(items[1].children[0].textContent, '6 格训练室（敏捷）');
+  assert.equal(ui.elements.get('target-add').disabled, true);
 });
 
 test('日志导出和清空可用，本地日志未安装时保留托管能力并显示错误', async () => {
