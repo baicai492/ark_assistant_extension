@@ -699,6 +699,46 @@ test('自动造服装用一名居民依次给多间空工坊开工', async () =>
   await result.stop();
 });
 
+test('服装工坊无人时从废料回收站临时借人，开工后立即回岗', async () => {
+  const state = view([person(1, { roomId: 2, stats: stats(5, { end: 3 }) })],
+    [room(1, 'tailor', { level: 3 }), room(2, 'scrap')],
+    { resources: { scrap: 10000, parts: 100 } });
+  const result = await run(state, { upgrade: true, craft: true });
+  assert.deepEqual(result.actions.filter(action => ['assign', 'craft'].includes(action.type))
+    .map(action => [action.type, action.roomId]), [['assign', 1], ['craft', 1], ['assign', 2]]);
+  assert.equal(result.server.state.residents[0].roomId, 2);
+  assert.equal(result.server.state.rooms.find(room => room.id === 1).craft.tier, 6);
+  await result.stop();
+});
+
+test('多工坊同时制作时从废料回收站借人，每开一间立即回岗', async () => {
+  const state = view([person(1, { roomId: 4 }), person(2, { roomId: 4 })],
+    [room(1, 'tailor', { level: 3 }), room(2, 'tailor', { level: 3 }), room(3, 'tailor', { level: 3 }),
+      room(4, 'scrap')],
+    { resources: { scrap: 30000, parts: 200 } });
+  const result = await run(state, { upgrade: true, craft: true, craftMulti: true });
+  assert.deepEqual(result.actions.filter(action => ['assign', 'craft'].includes(action.type))
+    .map(action => [action.type, action.roomId]), [
+      ['assign', 1], ['craft', 1], ['assign', 4],
+      ['assign', 2], ['craft', 2], ['assign', 4],
+      ['assign', 3], ['craft', 3], ['assign', 4]]);
+  assert.ok(result.server.state.residents.every(resident => resident.roomId === 4));
+  assert.equal(result.server.state.rooms.filter(room => room.craft).length, 3);
+  await result.stop();
+});
+
+test('服装工坊无人且没有可借调居民时等待，不提交制作', async () => {
+  const state = view([person(1, { roomId: 2 }), person(2, { roomId: 2 })],
+    [room(1, 'tailor', { level: 3 }), room(2, 'diner')],
+    { resources: { scrap: 10000, parts: 100 } });
+  const result = await run(state, { upgrade: true, craft: true });
+  assert.deepEqual(result.actions.filter(action => ['assign', 'craft'].includes(action.type)), []);
+  await result.tick(600000);
+  await result.tick(600000);
+  assert.match(result.task.logs.join('\n'), /没有可调用的待岗居民、服装工坊居民或废料回收站居民/);
+  await result.stop();
+});
+
 test('自动造服装资源只够一件时不调居民也不开第二间', async () => {
   const state = view([person(1, { roomId: 1 })],
     [room(1, 'tailor', { level: 3 }), room(2, 'tailor', { level: 3 }), room(3, 'tailor', { level: 3 })],
