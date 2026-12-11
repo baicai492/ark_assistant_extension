@@ -11,7 +11,7 @@ function shelterEquipmentModel(view) {
   const now = view?.serverTime;
   const keys = ['str', 'per', 'end', 'cha', 'int', 'agi', 'lck'];
   const fields = { weapon: 'weaponId', outfit: 'outfitId' };
-  const production = { power: 'str', diner: 'agi', water: 'per', scrap: 'end', medbay: 'int', workshop: 'int', sorter: 'lck' };
+  const production = Object.fromEntries(Object.entries(shelterRoomTypes).filter(([, d]) => d.base > 0).map(([type, d]) => [type, d.stat]));
   if (!Number.isFinite(now) || !Array.isArray(state?.residents) || !Array.isArray(state.rooms) || !Array.isArray(state.items)) {
     throw new Error('装备或居民数据不完整，无法分配');
   }

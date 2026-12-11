@@ -38,6 +38,10 @@
         }
       }
       showRooms(plan.rooms);
+      if (plan.preserved) {
+        task.message = '已识别新版房间并保留现有布局：同类聚集会改变相邻协同与楼层散热，本版暂停此类布局的自动整理。';
+        return;
+      }
       if (plan.steps.length) {
         const moves = plan.steps.filter(step => step.type === 'move_room').length;
         const splits = plan.steps.filter(step => step.type === 'split_room').length;

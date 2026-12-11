@@ -39,6 +39,7 @@ function workforceRoomReasons(room, now) {
   if (room.builtAt > now) reasons.push('施工中');
   if (workforceIncidentBlocksAutomation(room, { serverTime: now })) reasons.push('事故处理中');
   if (room.unpowered) reasons.push('停电');
+  if (room.sleeping) reasons.push('休眠中');
   return reasons;
 }
 
@@ -81,17 +82,7 @@ function shelterRoomOccupancy(view, roomId, assignments = [], exceptId = null) {
 
 function workforceModel(view, options = {}) {
   options = workforceOptions(options);
-  const types = {
-    power: { name: '发电站', stat: 'str', resource: 'power', base: 12 },
-    diner: { name: '餐厅', stat: 'agi', resource: 'food', base: 8 },
-    water: { name: '净水站', stat: 'per', resource: 'water', base: 8 },
-    scrap: { name: '废料回收站', stat: 'end', resource: 'scrap', base: 8 },
-    medbay: { name: '医务室', stat: 'int', resource: 'stimpak', base: 0.5 },
-    workshop: { name: '零件工坊', stat: 'int', resource: 'parts', base: 0.6 },
-    sorter: { name: '垃圾分拣站', stat: 'lck', base: 8 },
-    radio: { name: '电台', stat: 'cha' },
-    training: { name: '训练室' }
-  };
+  const types = Object.fromEntries(Object.entries(shelterRoomTypes).filter(([, value]) => value.assignable));
   const keys = ['str', 'per', 'end', 'cha', 'int', 'agi', 'lck'];
   const state = view?.state;
   const now = view?.serverTime;
@@ -102,7 +93,7 @@ function workforceModel(view, options = {}) {
   for (const room of state.rooms) {
     if (!['id', 'level', 'width', 'floor', 'col', 'builtAt'].every(key => Number.isFinite(room[key])) ||
         !Number.isInteger(room.id) || roomIds.has(room.id) || ![1, 2, 3, 4, 5, 6].includes(room.width) ||
-        !['door', 'elevator', 'power', 'diner', 'water', 'scrap', 'sorter', 'quarters', 'storage', 'medbay', 'training', 'workshop', 'armory', 'tailor', 'radio'].includes(room.type) ||
+        !Object.hasOwn(shelterRoomTypes, room.type) ||
         ![1, 2, 3].includes(room.level) || (room.type === 'training' && !keys.includes(room.trainStat))) throw new Error('房间数据已变化，无法计算产出');
     roomIds.add(room.id);
   }
@@ -175,10 +166,8 @@ function workforceModel(view, options = {}) {
   // 与游戏资源栏一致：建成房间耗电，在家的成人和儿童分别消耗 1、0.5 份食物/水。
   const population = state.residents.reduce((sum, resident) => sum + (atHome(resident) ? resident.adultAt <= now ? 1 : 0.5 : 0), 0);
   const demand = {
-    power: state.rooms.filter(room => room.builtAt <= now).reduce((sum, room) => sum +
-      (['door', 'elevator', 'power'].includes(room.type) ? 0 :
-        (types[room.type]?.base ? 1 : 0.5) * room.width * room.level), 0),
-    food: population, water: population, scrap: 0, parts: 0, stimpak: 0
+    power: state.rooms.reduce((sum, room) => sum + shelterRoomPower(room, now), 0) * shelterClimate(view).power,
+    food: population, water: population * shelterClimate(view).water, scrap: 0, parts: 0, stimpak: 0
   };
   const events = view.env?.events ?? [];
   const eventPercent = Math.min(150, Math.max(100, ...events.filter(event => event.kind === 'production' &&
@@ -232,9 +221,19 @@ function workforceModel(view, options = {}) {
   function factor(resident, type, happiness = resident.happiness) {
     return (0.5 + stat(resident, type) / 10) * moodFactor(happiness) * levelBonus(resident);
   }
-  function rate(resident, room, happiness = resident?.happiness) {
+  const initialEnvironment = shelterRoomEnvironment(view, shelterAdultCounts(view));
+  function rawRate(resident, room, happiness = resident?.happiness) {
     return resident && room && types[room.type]?.base ? types[room.type].base * [0, 1, 1.5, 2.1][room.level] *
       factor(resident, room.type, happiness) * bonus : 0;
+  }
+  function rate(resident, room, happiness = resident?.happiness, environment = initialEnvironment) {
+    return rawRate(resident, room, happiness) * (environment.multipliers.get(room?.id) ?? 0);
+  }
+  function environmentAt(assignments = []) { return shelterRoomEnvironment(view, shelterAdultCounts(view, assignments)); }
+  function moodExtra(roomId, environment) {
+    const room = roomById.get(roomId);
+    return (environment.radioActive ? 10 : 0) + (environment.scrubberActive ? 8 : 0) +
+      (room && environment.floors.get(room.floor)?.hydroponics ? 5 : 0);
   }
   // 心情目标只取决于居民自身和目标房间，单独缓存供心情预测与增量评价复用。
   const moodCache = new Map();
@@ -262,11 +261,11 @@ function workforceModel(view, options = {}) {
   function happiness(assignments) {
     const destinations = assignments && new Map(assignments.map(item => [item.residentId, item.roomId]));
     const position = resident => destinations?.has(resident.id) ? destinations.get(resident.id) : resident.roomId;
-    const radioActive = radioUsable && state.residents.some(resident => resident.away === null &&
-      resident.deadAt === null && resident.adultAt <= now && radioRoomIds.has(position(resident)));
+    const environment = environmentAt(assignments);
+    const radioActive = environment.radioActive;
     const projected = atHomeResidents.map(resident => {
       const profile = moodProfile(resident, position(resident));
-      const target = Math.max(5, Math.min(100, profile.base + (radioActive ? 10 : 0)));
+      const target = Math.max(5, Math.min(100, profile.base + moodExtra(position(resident), environment)));
       const current = Math.max(0, Math.min(100, resident.happiness));
       return {
         residentId: resident.id, current, target, oneHour: current + (target - current) / 2,
@@ -275,7 +274,7 @@ function workforceModel(view, options = {}) {
     });
     const average = field => projected.length ? projected.reduce((sum, item) => sum + item[field], 0) / projected.length : 0;
     return {
-      radioActive, foodShortage, waterShortage, perk: happinessPerk,
+      radioActive, scrubberActive: environment.scrubberActive, foodShortage, waterShortage, perk: happinessPerk,
       stockBasis: { food: foodStock === null ? 'unknown' : 'stock', water: waterStock === null ? 'unknown' : 'stock' },
       averageCurrent: average('current'), averageOneHour: average('oneHour'), averageTarget: average('target'),
       residents: projected
@@ -283,6 +282,7 @@ function workforceModel(view, options = {}) {
   }
   function netAt(assignments, mode = 'current') {
     const destinations = assignments && new Map(assignments.map(item => [item.residentId, item.roomId]));
+    const environment = environmentAt(assignments);
     const projected = mode === 'target' ? new Map(happiness(assignments).residents.map(item => [item.residentId, item.target])) : null;
     // 按目标房间分组一次再求和；没有改派时直接用模型里预先分好的房间名单。
     let buckets = residentsByRoom;
@@ -303,18 +303,26 @@ function workforceModel(view, options = {}) {
       let chosen = 0, sum = 0;
       for (const resident of residents) {
         if (chosen >= limit) break;
-        sum += rate(resident, room, projected?.get(resident.id));
+        sum += rate(resident, room, projected?.get(resident.id), environment);
         chosen++;
       }
       totals[types[room.type].resource] += sum;
+      if (room.type === 'workshop') totals.scrap -= sum * 6;
+      if (room.type === 'smelter') totals.scrap -= sum * 4;
     }
     // 零件工坊每产出 1 零件消耗 6 废料，提示持续生产时的废料收支。
-    totals.scrap -= totals.parts * 6;
     return Object.fromEntries(Object.keys(totals).map(resource => [resource, totals[resource] - demand[resource]]));
   }
   function net(assignments) { return netAt(assignments, 'current'); }
   function longTermNet(assignments) { return netAt(assignments, 'target'); }
-  return { types, workers, excluded, rooms, unavailableRooms, demand, stat, factor, rate, happiness, net, longTermNet, reserved, options,
+  function holdsSupport(resident, assignments = []) {
+    const positions = new Map(assignments.map(item => [item.residentId, item.roomId]));
+    const roomId = positions.has(resident.id) ? positions.get(resident.id) : resident.roomId;
+    const room = roomById.get(roomId);
+    if (!room || !types[room.type]?.support) return false;
+    return (shelterAdultCounts(view, assignments).get(roomId) ?? 0) <= 1;
+  }
+  return { types, workers, excluded, rooms, unavailableRooms, demand, stat, factor, rate, rawRate, environmentAt, moodExtra, holdsSupport, happiness, net, longTermNet, reserved, options,
     doorGuardRequired: guardRequired, happinessPerk, moodProfile, moodFactor, radioRoom, radioRoomIds, radioUsable, atHomeResidents, roomById, now };
 }
 
@@ -335,7 +343,7 @@ function planWorkforceHighest(view, options = {}, model = workforceModel(view, o
   });
   const order = (left, right) => right.highest - left.highest || left.worker.id - right.worker.id;
   const slots = rooms.filter(room => room.type !== 'training').flatMap(room =>
-    Array.from({ length: Math.max(0, room.width * 2 - model.reserved(room)) }, () => ({ room, worker: null })));
+    Array.from({ length: Math.max(0, (types[room.type].support || room.type === 'radio' ? 1 : room.width * 2) - model.reserved(room)) }, () => ({ room, worker: null })));
   // 先放唯一最高者，再让并列最高者补位或替换属性更低的人；智力岗位工坊优先。
   for (const candidate of [...candidates.filter(item => item.stats.length === 1).sort(order),
     ...candidates.filter(item => item.stats.length > 1).sort(order)]) {
@@ -444,6 +452,9 @@ function matchWorkforceSlots(scores) {
 function* planWorkforceProductionSteps(view, model) {
   const { workers, rooms, types, options } = model;
   if (!workers.length) return [];
+  if (view.state.rooms.some(room => shelterRoomTypes[room.type]?.support || ['smelter', 'fusion_reactor', 'hydroponics'].includes(room.type))) {
+    return yield* planWorkforceEnvironmentSteps(view, model);
+  }
   // 进度按“准备 + 估分 + 岗位匹配 + 三个起点的迭代 + 长线迭代”的总量折算，供面板显示百分比。
   const iterationBudget = Math.max(20, workers.length * 2);
   const totalSteps = 3 + iterationBudget * 6;
@@ -860,6 +871,200 @@ function* planWorkforceProductionSteps(view, model) {
   return assignmentsAt((yield* optimizeLongTerm(best.positions)).positions);
 }
 
+// 新版设施会因首人/末人值班改变整层乃至全局产量。预存每个岗位的八种心情组合，
+// 候选只加减两人的贡献；同一组辅助开关复用环境结果，不为每个候选遍历全部居民。
+function* planWorkforceEnvironmentSteps(view, model) {
+  const { workers, rooms, types, now } = model;
+  const targets = rooms.filter(room =>
+    (room.type !== 'cooling_tower' || rooms.some(other => other.floor === room.floor &&
+      (types[other.type]?.base > 0 || shelterRoomTypes[other.type]?.heat > 0))) &&
+    (room.type !== 'mod_bench' || view.state.rooms.some(other => ['armory', 'tailor'].includes(other.type) && shelterRoomsAdjacent(room, other))));
+  const empty = targets.length, slots = empty + 1;
+  const resources = ['power', 'food', 'water', 'scrap', 'parts', 'stimpak', 'sorting'];
+  const support = room => types[room.type].support || room.type === 'radio';
+  const capacities = targets.map(room => Math.max(0,
+    (support(room) ? 1 : room.width * 2) - model.reserved(room)));
+  const movable = new Set(workers.map(worker => worker.id));
+  const counts = shelterAdultCounts(view, workers.map(worker => ({ residentId: worker.id, roomId: null })));
+  const occupied = new Int32Array(slots);
+  const aggregateCurrent = new Float64Array(slots);
+  const aggregateLong = Array.from({ length: 8 }, () => new Float64Array(slots));
+  const aggregateMood = Array.from({ length: 8 }, () => new Float64Array(slots));
+  const trainingPerk = view.state.legacy.perks.training ?? 0;
+  if (!Number.isFinite(trainingPerk) || trainingPerk < 0) throw new Error('训练加成数据不完整');
+  function valueAt(resident, room) {
+    if (room?.type === 'training' && !workforceTrainingAllowed(resident, room, model.options)) return null;
+    const profile = model.moodProfile(resident, room?.id ?? null);
+    const unit = resident.adultAt <= now && room ? model.rawRate(resident, room, 100) : 0;
+    const moods = Array.from({ length: 8 }, (_, mask) => Math.max(5, Math.min(100,
+      profile.base + ((mask & 1) ? 10 : 0) + ((mask & 2) ? 8 : 0) + ((mask & 4) ? 5 : 0))));
+    return { current: unit * model.moodFactor(resident.happiness),
+      long: moods.map(mood => unit * model.moodFactor(mood)), moods,
+      production: Number(Boolean(room && types[room.type].base)),
+      training: Number(room?.type === 'training'),
+      speed: room?.type === 'training' ? room.level * (1 + trainingPerk * 0.05) / (resident.stats[room.trainStat] + 1) : 0,
+      stay: Number(resident.roomId === (room?.id ?? null)) };
+  }
+  const values = workers.map(worker => [...targets, null].map(room => valueAt(worker, room)));
+  const fixedCurrent = new Float64Array(slots);
+  const fixedLong = Array.from({ length: 8 }, () => new Float64Array(slots));
+  const fixedMood = Array.from({ length: 8 }, () => new Float64Array(slots));
+  for (const resident of model.atHomeResidents.filter(resident => !movable.has(resident.id))) {
+    const index = targets.findIndex(room => room.id === resident.roomId);
+    const destination = index < 0 ? empty : index;
+    const value = valueAt(resident, index < 0 ? null : targets[index]);
+    // 已保留训练者即使该项练满也仍参与心情统计。
+    const moods = value?.moods ?? Array.from({ length: 8 }, (_, mask) => Math.max(5, Math.min(100,
+      model.moodProfile(resident, resident.roomId).base + ((mask & 1) ? 10 : 0) + ((mask & 2) ? 8 : 0) + ((mask & 4) ? 5 : 0))));
+    fixedCurrent[destination] += value?.current ?? 0;
+    for (let mask = 0; mask < 8; mask++) {
+      fixedLong[mask][destination] += value?.long[mask] ?? 0;
+      fixedMood[mask][destination] += moods[mask];
+    }
+  }
+  const positions = new Array(workers.length).fill(empty);
+  let production = 0, training = 0, speed = 0, stay = 0;
+  function alter(index, destination, sign) {
+    const value = values[index][destination];
+    aggregateCurrent[destination] += sign * value.current;
+    for (let mask = 0; mask < 8; mask++) {
+      aggregateLong[mask][destination] += sign * value.long[mask];
+      aggregateMood[mask][destination] += sign * value.moods[mask];
+    }
+    if (destination !== empty) {
+      occupied[destination] += sign;
+      const id = targets[destination].id;
+      counts.set(id, (counts.get(id) ?? 0) + sign);
+    }
+    production += sign * value.production; training += sign * value.training;
+    speed += sign * value.speed; stay += sign * value.stay;
+  }
+  const environmentRooms = view.state.rooms.filter(room =>
+    ['cooling_tower', 'hydroponics', 'radio', 'air_scrubber', 'power', 'fusion_reactor', 'water', 'diner'].includes(room.type));
+  const environmentCache = new Map();
+  function environment() {
+    const signature = environmentRooms.map(room => Number((counts.get(room.id) ?? 0) > 0)).join('');
+    let result = environmentCache.get(signature);
+    if (!result) {
+      result = shelterRoomEnvironment(view, counts);
+      // active 捕获可变 counts，不缓存该闭包；只读取已落定的倍率、楼层与全局开关。
+      if (environmentCache.size >= 256) environmentCache.clear();
+      environmentCache.set(signature, result);
+    }
+    return result;
+  }
+  const groupOf = room => room.type === 'cooling_tower' ? 'cooling:' + room.id : room.type;
+  const supportRooms = targets.filter(room => support(room) && room.type !== 'cooling_tower' &&
+    (room.type !== 'mod_bench' || view.state.rooms.some(other => ['armory', 'tailor'].includes(other.type) && shelterRoomsAdjacent(room, other))));
+  function score() {
+    const env = environment();
+    const current = resources.map(resource => -(model.demand[resource] ?? 0));
+    const long = [...current];
+    let mood = 0;
+    const globalMask = Number(env.radioActive) + Number(env.scrubberActive) * 2;
+    for (let i = 0; i < slots; i++) {
+      const room = targets[i];
+      const mask = globalMask + (room && env.floors.get(room.floor)?.hydroponics ? 4 : 0);
+      mood += aggregateMood[mask][i];
+      if (!room) continue;
+      const resource = room.type === 'sorter' ? 'sorting' : types[room.type].resource;
+      if (!resource) continue;
+      const at = resources.indexOf(resource), multiplier = env.multipliers.get(room.id) ?? 0;
+      const cur = aggregateCurrent[i] * multiplier, future = aggregateLong[mask][i] * multiplier;
+      current[at] += cur; long[at] += future;
+      const scrap = room.type === 'smelter' ? 4 : room.type === 'workshop' ? 6 : 0;
+      current[3] -= scrap * cur; long[3] -= scrap * future;
+    }
+    let shortage = 0;
+    for (let i = 0; i < 3; i++) shortage += Math.max(0, -current[i], -long[i]) / (i === 0 ? 12 : 8);
+    // 保底效果按房间/种类计一次，额外塞人不增加辅助覆盖分。
+    const coverage = new Set(supportRooms.filter(room => (counts.get(room.id) ?? 0) > 0).map(groupOf)).size;
+    // 加回真实耗料，只比较生产贡献，不把冶炼错误地按六废料折算。
+    let output = 0;
+    for (let i = 0; i < targets.length; i++) {
+      const room = targets[i], definition = types[room.type];
+      if (!definition.base) continue;
+      const mask = globalMask + (env.floors.get(room.floor)?.hydroponics ? 4 : 0);
+      const normalization = room.type === 'fusion_reactor' ? 12 : room.type === 'hydroponics' ? 8 : room.type === 'smelter' ? 0.6 : definition.base;
+      output += aggregateLong[mask][i] * (env.multipliers.get(room.id) ?? 0) / normalization;
+    }
+    const overload = [...env.floors.values()].reduce((sum, floor) => sum + floor.overload, 0);
+    return [-shortage, coverage, -overload, output, production, training, speed, mood, stay];
+  }
+  function better(left, right) {
+    for (let i = 0; i < left.length; i++) {
+      if (left[i] > right[i] + 1e-7) return true;
+      if (left[i] < right[i] - 1e-7) return false;
+    }
+    return false;
+  }
+  function reset(seed) {
+    counts.clear();
+    for (const [id, count] of shelterAdultCounts(view, workers.map(worker => ({ residentId: worker.id, roomId: null })))) counts.set(id, count);
+    occupied.fill(0); production = training = speed = stay = 0;
+    aggregateCurrent.set(fixedCurrent);
+    for (let mask = 0; mask < 8; mask++) { aggregateLong[mask].set(fixedLong[mask]); aggregateMood[mask].set(fixedMood[mask]); }
+    for (let i = 0; i < workers.length; i++) { positions[i] = seed[i]; alter(i, seed[i], 1); }
+  }
+  const current = workers.map((worker, i) => {
+    const index = targets.findIndex(room => room.id === worker.roomId);
+    return index >= 0 && values[i][index] ? index : empty;
+  });
+  const fits = seed => capacities.every((capacity, i) => seed.filter(position => position === i).length <= capacity);
+  const budget = Math.max(20, workers.length * 2);
+  reset(new Array(workers.length).fill(empty));
+  for (let i = 0; i < workers.length; i++) {
+    let destination = empty, bestScore = score();
+    for (let room = 0; room < empty; room++) {
+      if (!values[i][room] || occupied[room] >= capacities[room]) continue;
+      alter(i, empty, -1); alter(i, room, 1);
+      const candidate = score();
+      if (better(candidate, bestScore)) { bestScore = candidate; destination = room; }
+      alter(i, room, -1); alter(i, empty, 1);
+    }
+    if (destination !== empty) { alter(i, empty, -1); alter(i, destination, 1); positions[i] = destination; }
+    yield { phase: 'score', done: i + 1, total: workers.length };
+  }
+  const seeds = [[...positions]];
+  if (fits(current)) seeds.push(current);
+  let best = null, steps = 0;
+  for (const seed of seeds) {
+    reset(seed);
+    for (let iteration = 0; iteration < budget; iteration++) {
+      let bestScore = score(), improvement = null;
+      for (let i = 0; i < workers.length; i++) {
+        const origin = positions[i];
+        for (let destination = 0; destination <= empty; destination++) {
+          if (destination === origin || !values[i][destination] || (destination !== empty && occupied[destination] >= capacities[destination])) continue;
+          alter(i, origin, -1); alter(i, destination, 1);
+          const candidate = score();
+          if (better(candidate, bestScore)) { bestScore = candidate; improvement = [i, destination, -1]; }
+          alter(i, destination, -1); alter(i, origin, 1);
+          if (++steps % 128 === 0) yield { phase: 'long', done: iteration + 1, total: budget };
+        }
+        for (let other = i + 1; other < workers.length; other++) {
+          const destination = positions[other];
+          if (origin === destination || !values[i][destination] || !values[other][origin]) continue;
+          alter(i, origin, -1); alter(other, destination, -1);
+          alter(i, destination, 1); alter(other, origin, 1);
+          const candidate = score();
+          if (better(candidate, bestScore)) { bestScore = candidate; improvement = [i, destination, other]; }
+          alter(i, destination, -1); alter(other, origin, -1);
+          alter(i, origin, 1); alter(other, destination, 1);
+          if (++steps % 128 === 0) yield { phase: 'long', done: iteration + 1, total: budget };
+        }
+      }
+      if (!improvement) break;
+      const [index, destination, other] = improvement, from = positions[index];
+      alter(index, from, -1); alter(index, destination, 1); positions[index] = destination;
+      if (other >= 0) { alter(other, destination, -1); alter(other, from, 1); positions[other] = from; }
+    }
+    const final = score();
+    if (!best || better(final, best.score)) best = { score: final, positions: [...positions] };
+  }
+  return workers.map((worker, i) => ({ residentId: worker.id, roomId: targets[best.positions[i]]?.id ?? null }));
+}
+
 function planWorkforceProduction(view, model) {
   return drainWorkforceSteps(planWorkforceProductionSteps(view, model));
 }
@@ -893,7 +1098,8 @@ function* planWorkforceSteps(view, options = {}) {
   // 门外待命的人不是被跳过：所有在家的可调成人都会参与匹配，这里是可用岗位不够时的真实缺口。
   const capacity = { production: 0, training: 0 };
   for (const room of model.rooms) {
-    const free = Math.max(0, room.width * 2 - model.reserved(room));
+    const limit = model.types[room.type].support || room.type === 'radio' ? 1 : room.width * 2;
+    const free = Math.max(0, limit - model.reserved(room));
     if (room.type === 'training') capacity.training += free; else capacity.production += free;
   }
   const mood = model.happiness(assignments);
@@ -934,12 +1140,14 @@ function workforceContext(view, options) {
       resident.adultAt <= view.serverTime, Boolean(resident.away), resident.deadAt, resident.familyCooldownUntil > view.serverTime,
       resident.outfitId, resident.happiness, Boolean(resident.locked), Boolean(resident.giftOffer), keys.map(key => resident.stats[key])]),
     rooms: [...view.state.rooms].sort((a, b) => a.id - b.id).map(room => [room.id, room.type, room.width, room.level, room.floor, room.col,
-      room.builtAt <= view.serverTime, room.upgradeAt, workforceIncidentBlocksAutomation(room, view), Boolean(room.unpowered), room.trainStat, Boolean(room.craft)]),
+      room.builtAt <= view.serverTime, room.upgradeAt, workforceIncidentBlocksAutomation(room, view), Boolean(room.unpowered), room.trainStat, Boolean(room.craft),
+      Boolean(room.sleeping), Boolean(room.damaged), room.upgradeQueuedAt]),
     outfits: view.state.items.filter(item => item.slot === 'outfit').sort((a, b) => a.id - b.id)
       .map(item => [item.id, keys.map(key => item.bonus?.[key] ?? 0)]),
     resources: [workforceResourceAmount(view.state, 'food'), workforceResourceAmount(view.state, 'water')],
     perks: [view.state.legacy?.perks?.production ?? 0, view.state.legacy?.perks?.training ?? 0,
       view.state.legacy?.perks?.happiness ?? view.state.legacy?.perks?.mood ?? 0],
+    climate: shelterClimate(view),
     doorGuardRequired: workforceDoorGuardRequired(view)
   });
 }
@@ -966,7 +1174,7 @@ function planRoomUpgrade(view, excludedIds = new Set()) {
         if (worker.away !== null || worker.deadAt !== null || worker.adultAt > now || questTeams.has(worker.id) ||
             excludedIds.has(worker.id)) continue;
         const origin = view.state.rooms.find(room => room.id === positions.get(worker.id));
-        if (!origin || workforceIncidentBlocksAutomation(origin, view) || origin.craft || origin.id === target.id || resourceOf(origin) !== resource || origin.level >= target.level) continue;
+      if (!origin || workforceIncidentBlocksAutomation(origin, view) || origin.craft || origin.id === target.id || resourceOf(origin) !== resource || origin.level >= target.level) continue;
         // 零件工坊迁入会增加废料消耗，废料会转负时不迁。
         if (resource === 'parts' && model.net([...assignments, { residentId: worker.id, roomId: target.id }]).scrap < 0) continue;
         const gain = model.rate(worker, target) - model.rate(worker, origin);
@@ -1027,7 +1235,7 @@ function planResourceBalance(view, excludedIds = new Set()) {
     for (const resident of view.state.residents) {
       if (!atHome(resident) || questTeams.has(resident.id) || excludedIds.has(resident.id)) continue;
       const origin = roomById.get(positions.get(resident.id));
-      if (!origin || workforceIncidentBlocksAutomation(origin, view) || origin.craft) continue;
+      if (!origin || workforceIncidentBlocksAutomation(origin, view) || origin.craft || model.holdsSupport(resident, assignments)) continue;
       const originResource = resourceOf(origin);
       // 只从非缺口资源岗位调人，训练室、宿舍等没有资源产出的岗位不动。
       if ((!originResource && origin.type !== 'radio') || deficitsKeys.includes(originResource)) continue;
@@ -1036,7 +1244,9 @@ function planResourceBalance(view, excludedIds = new Set()) {
       if (originResource && net[originResource] - loss < 0) continue;
       for (const [resourceIndex, resource] of deficits.entries()) {
         for (const room of rooms.filter(room => resourceOf(room) === resource && occupants(room) < room.width * 2)) {
-          const gain = model.rate(resident, room);
+          const candidateNet = model.net([...assignments, { residentId: resident.id, roomId: room.id }]);
+          if (deficitsKeys.some(key => net[key] >= 0 && candidateNet[key] < -1e-7)) continue;
+          const gain = candidateNet[resource] - net[resource];
           if (gain <= 0) continue;
           // 同产品优先等级高的房间；缺口相同时优先从废料回收站调人，再比较产出增益。
           const score = [deficits.length - resourceIndex, room.level, -(originOrder[origin.type] ?? 9), gain, -loss];

@@ -11,14 +11,16 @@ var shelterUpgradeLabels = {
   quarters: '宿舍', storage: '仓库', training: '训练室', armory: '武器工坊', tailor: '服装工坊', door: '大门',
   medbay: '医务室', radio: '电台', sorter: '垃圾分拣站'
 };
-// 游戏房间的基础造价；大门升级固定按 400 计算，电梯不能升级。
-var shelterUpgradeBaseCost = {
-  door: 400, power: 100, diner: 100, water: 100, scrap: 80, quarters: 120,
-  storage: 80, medbay: 300, training: 400, workshop: 500, armory: 600, tailor: 600, radio: 800, sorter: 450
-};
+for (const type of Object.keys(shelterRoomTypes)) {
+  if (!['door', 'elevator'].includes(type) && !shelterUpgradeGroups.includes(type)) shelterUpgradeGroups.push(type);
+  shelterUpgradeLabels[type] = shelterRoomTypes[type].name;
+}
+var shelterUpgradeBaseCost = Object.fromEntries(Object.entries(shelterRoomTypes).filter(([type]) => type !== 'elevator').map(([type, d]) => [type, d.cost]));
 
 function shelterConstructionLimit(view) {
-  return Number(view?.state?.depth) >= 10 ? 3 : 2;
+  const drone = view.state.rooms.some(room => room.type === 'drone_bay' && shelterRoomOperating(room, view.serverTime) &&
+    view.state.residents.some(resident => resident.roomId === room.id && resident.away === null && resident.deadAt === null && resident.adultAt <= view.serverTime));
+  return Math.min(4, (Number(view?.state?.depth) >= 10 ? 3 : 2) + Number(drone));
 }
 
 function normalizeShelterUpgradeOrder(order) {
@@ -43,6 +45,21 @@ function shelterUpgradeCost(room) {
   };
 }
 
+// 升级期间辅助设施停机，完成后热源升温；两种状态都不得新造过热或加重原有过热。
+function shelterUpgradeThermallySafe(view, room) {
+  const definition = shelterRoomTypes[room.type];
+  if (!definition?.heat && room.type !== 'cooling_tower') return true;
+  const counts = shelterAdultCounts(view);
+  const before = shelterRoomEnvironment(view, counts).floors.get(room.floor)?.overload ?? 0;
+  for (const patch of [{ upgradeAt: view.serverTime + 1 }, { level: room.level + 1 }]) {
+    const next = { ...view, state: { ...view.state,
+      rooms: view.state.rooms.map(item => item.id === room.id ? { ...item, ...patch } : item) } };
+    const overload = shelterRoomEnvironment(next, counts).floors.get(room.floor)?.overload ?? 0;
+    if (overload > before) return false;
+  }
+  return true;
+}
+
 // 列出当前可升级的房间并按优先级排序。施工、升级中、事件、制作和电梯都不参与。
 function planRoomUpgrades(view, order, blockedIds = new Set()) {
   const now = view?.serverTime;
@@ -51,9 +68,14 @@ function planRoomUpgrades(view, order, blockedIds = new Set()) {
   const rooms = (Array.isArray(view?.state?.rooms) ? view.state.rooms : []).filter(room =>
     room && room.type !== 'elevator' && Number.isFinite(room.level) && room.level >= 1 && room.level < 3 &&
     Number.isFinite(room.width) && room.builtAt <= now && room.upgradeAt === null &&
-    !room.incident && !room.craft && !blockedIds.has(room.id));
+    room.upgradeQueuedAt === undefined && !room.sleeping && !room.incident && !room.craft && !blockedIds.has(room.id));
   return rooms.map(room => ({ room, cost: shelterUpgradeCost(room), group: room.type }))
-    .filter(item => item.cost)
+    .filter(item => item.cost && shelterUpgradeThermallySafe(view, item.room) &&
+      // 升级唯一值班无人机港会立即减少施工位，不能依赖它提供的额外位来升级它自己。
+      (item.room.type !== 'drone_bay' ||
+        view.state.rooms.filter(room => room.type !== 'elevator' && (room.upgradeAt !== null || room.builtAt > now)).length <
+        shelterConstructionLimit({ ...view, state: { ...view.state,
+          rooms: view.state.rooms.map(room => room.id === item.room.id ? { ...room, upgradeAt: now + 1 } : room) } })))
     .sort((left, right) =>
       rank(left.room) - rank(right.room) ||
       left.room.level - right.room.level ||

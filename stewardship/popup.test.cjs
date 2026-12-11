@@ -69,7 +69,7 @@ async function popup({ task = null, saved, stored = {}, hostError = false } = {}
       } }
     }
   });
-  for (const file of ['../shared/settings-storage.js', 'settings.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, file), 'utf8'), context);
+  for (const file of ['../shared/shelter-rules.js', '../shared/settings-storage.js', 'settings.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, file), 'utf8'), context);
   vm.runInContext(script, context); await settle();
   return { elements, page, context, values, store, exported, messages };
 }
@@ -125,7 +125,7 @@ test('托管设置保存升级挖层造服装选项，重开后恢复并按相�
   assert.equal(reopened.page.selected[15], true);
   assert.equal(reopened.page.selected[17], true);
   assert.equal(reopened.elements.get('upgrade-enabled').disabled, true);
-  assert.equal(reopened.elements.get('upgrade-order').children.length, 13);
+  assert.equal(reopened.elements.get('upgrade-order').children.length, 27);
 });
 
 test('多工坊同时制作默认关闭，勾选自动造服装后可开并随启动参数传递', async () => {

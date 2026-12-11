@@ -77,11 +77,7 @@ const logLimit = 2000;
 let logSignature = '';
 
 // 自动升级顺序：每项都是具体房间类型，运行时按这个顺序找下一间可升级的房间。
-const upgradeLabels = {
-  power: '发电站', scrap: '废料回收站', workshop: '零件工坊', diner: '餐厅', water: '净水站',
-  quarters: '宿舍', storage: '仓库', training: '训练室', armory: '武器工坊', tailor: '服装工坊', door: '大门',
-  medbay: '医务室', radio: '电台'
-};
+const upgradeLabels = Object.fromEntries(Object.entries(shelterRoomTypes).filter(([type]) => type !== 'elevator').map(([type, d]) => [type, d.name]));
 const defaultUpgradeOrder = Object.keys(upgradeLabels);
 let upgradeOrder = defaultUpgradeOrder.slice();
 let upgradeOrderSignature = '';
@@ -242,7 +238,7 @@ godEnabled.addEventListener('change', () => {
 renderUpgradeOrder();
 async function refreshGodParents() {
   godStatus.textContent = '正在读取造神亲本训练情况…';
-  await chrome.scripting.executeScript({ target: { tabId }, files: ['workforce/planner.js', 'stewardship/god-plan.js'] });
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['shared/shelter-rules.js', 'workforce/planner.js', 'stewardship/god-plan.js'] });
   const [result] = await chrome.scripting.executeScript({ target: { tabId }, func: async options => {
     const response = await fetch('/api/shelter', { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(15000) });
     if (!response.ok || response.redirected) throw new Error('读取训练情况失败或登录已失效');
@@ -386,7 +382,7 @@ settings.addEventListener('submit', async event => {
         ? await chrome.storage.local.get('shelterTargetProgress').catch(() => ({}))
         : {};
       const shelterTargetProgress = storedTarget.shelterTargetProgress ?? null;
-      await chrome.scripting.executeScript({ target: { tabId }, files: ['stewardship/log-bridge.js', 'stewardship/upgrade-plan.js', 'stewardship/target-plan.js', 'workforce/planner.js', 'workforce/gear.js', 'stewardship/god-plan.js', 'stewardship/runner.js'] });
+      await chrome.scripting.executeScript({ target: { tabId }, files: ['shared/shelter-rules.js', 'stewardship/log-bridge.js', 'stewardship/upgrade-plan.js', 'stewardship/target-plan.js', 'workforce/planner.js', 'workforce/gear.js', 'stewardship/god-plan.js', 'stewardship/runner.js'] });
       await chrome.scripting.executeScript({ target: { tabId }, func: (seconds, events, dismiss, total, statEnabled, statKey, stat, rescues, rescue, mode, god, birth, quest, training, upgrade, dig, order, craft, targetOn, room, count, targetTraining, population, storedTargetProgress, craftMulti) => { startShelterAuto(seconds, events, dismiss, total, statEnabled, statKey, stat, rescues, rescue, mode, god, birth, quest, training, upgrade, dig, order, craft, targetOn, room, count, targetTraining, population, storedTargetProgress, craftMulti); }, args: [Number(interval.value), Number(recall.value), dismissNewcomers.checked && dismissEnabled.checked, Number(dismissTotal.value), dismissNewcomers.checked && dismissStatEnabled.checked, dismissStatKey.value, Number(dismissStat.value), Number(rescueCount.value), rescueEnabled.checked, rescueAuto.checked ? 'auto' : 'workers', godEnabled.checked, birthEnabled.checked, questEnabled.checked, trainingOptions(), upgradeEnabled.checked, upgradeDigEnabled.checked, upgradeOrder, upgradeEnabled.checked && upgradeCraftEnabled.checked, targetEnabled.checked, targetRoom.value, Number(targetCount.value), targetStat.value, { enabled: populationEnabled.checked, total: Number(populationTotal.value), minIdle: Number(populationMinIdle.value) }, shelterTargetProgress, upgradeEnabled.checked && upgradeCraftEnabled.checked && upgradeCraftMultiEnabled.checked] });
       chrome.runtime.sendMessage({ type: 'fengbao-shelter-log-watch', tabId, running: true }).catch(() => {});
     }

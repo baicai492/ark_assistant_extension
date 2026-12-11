@@ -1,6 +1,6 @@
 // 默认排序同时供面板控件和整理规划使用，训练室按训练属性分别排序。
 function shelterRoomOrder() {
-  const names = { power: '发电站', diner: '餐厅', water: '净水站', medbay: '医务室', workshop: '工坊', scrap: '废料回收站', sorter: '垃圾分拣站', training: '训练室', radio: '电台', armory: '武器工坊', tailor: '服装工坊', quarters: '宿舍', storage: '仓库' };
+  const names = Object.fromEntries(Object.entries(shelterRoomTypes).filter(([type]) => !['door', 'elevator'].includes(type)).map(([type, d]) => [type, d.name]));
   const stats = { str: '力量', per: '感知', end: '耐力', cha: '魅力', int: '智力', agi: '敏捷', lck: '幸运' };
   return Object.entries(names).flatMap(([type, name]) => type === 'training'
     ? Object.entries(stats).map(([stat, label]) => ({ key: `training:${stat}`, name: `${name}（${label}）`, weight: 10 }))
@@ -17,7 +17,7 @@ function shelterRoomIncidentBlocks(room, serverTime) {
 
 // 纯规划：先得到全部移动步骤，不在计算过程中调用游戏接口。
 function shelterRoomModel(view, order = shelterRoomOrder().map(item => item.key)) {
-  const names = { power: '发电站', diner: '餐厅', water: '净水站', medbay: '医务室', workshop: '工坊', scrap: '废料回收站', sorter: '垃圾分拣站', training: '训练室', radio: '电台', armory: '武器工坊', tailor: '服装工坊', quarters: '宿舍', storage: '仓库' };
+  const names = Object.fromEntries(Object.entries(shelterRoomTypes).filter(([type]) => !['door', 'elevator'].includes(type)).map(([type, d]) => [type, d.name]));
   const types = Object.keys(names);
   const stats = ['str', 'per', 'end', 'cha', 'int', 'agi', 'lck'];
   const { state, serverTime } = view;
@@ -25,7 +25,7 @@ function shelterRoomModel(view, order = shelterRoomOrder().map(item => item.key)
       !Number.isInteger(state.depth) || !Number.isFinite(serverTime)) throw new Error('避难所数据格式已变化');
   if (view.switches?.frozen) throw new Error('避难所正在维护');
   for (const room of state.rooms) {
-    const reason = room.builtAt > serverTime ? '施工' : room.upgradeAt !== null ? '升级' : shelterRoomIncidentBlocks(room, serverTime) ? '事件' : room.craft ? '制作' : '';
+    const reason = room.builtAt > serverTime ? '施工' : room.upgradeAt !== null ? '升级' : room.upgradeQueuedAt !== undefined ? '升级排队' : shelterRoomIncidentBlocks(room, serverTime) ? '事件' : room.craft ? '制作' : '';
     if (reason) throw new Error(`${room.floor} 层${names[room.type] || room.type}（#${room.id}）正在${reason}，未启动整理`);
   }
   const rooms = state.rooms.filter(room => !['door', 'elevator'].includes(room.type));
@@ -63,6 +63,10 @@ function planShelterRooms(view, order = shelterRoomOrder().map(item => item.key)
   if (!Array.isArray(order) || order.length !== defaults.length || new Set(order).size !== defaults.length ||
       order.some(key => !defaults.some(item => item.key === key))) throw new Error('房间排序无效，请重新调整');
   const { rooms, group, compare } = shelterRoomModel(view, order);
+  // 当前整理器按同类聚集，无法保证新版相邻协同和逐步热预算；有协同设施时保留整份布局。
+  if (rooms.some(room => shelterRoomTypes[room.type].heat || ['cooling_tower', 'hydroponics', 'drone_bay', 'radar_station'].includes(room.type))) {
+    return { steps: [], rooms, finalLayout: shelterRoomLayout(rooms), preserved: true };
+  }
   const depth = view.state.depth;
   const freeCells = depth * 6 - rooms.reduce((sum, room) => sum + room.width, 0);
   if (freeCells < 1) throw new Error('现有总空位 0 格，拆分不会减少占用格数；请至少留出 1 格中转空位，未执行任何操作');

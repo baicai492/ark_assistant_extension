@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const { randomUUID } = require('node:crypto');
 const { test } = require('node:test');
 const root = path.resolve(__dirname, '..');
-const scripts = ['stewardship/upgrade-plan.js', 'stewardship/target-plan.js', 'workforce/planner.js', 'workforce/gear.js', 'stewardship/god-plan.js', 'stewardship/runner.js'];
+const scripts = ['shared/shelter-rules.js', 'stewardship/upgrade-plan.js', 'stewardship/target-plan.js', 'workforce/planner.js', 'workforce/gear.js', 'stewardship/god-plan.js', 'stewardship/runner.js'];
 const source = scripts.map(file => fs.readFileSync(path.join(root, file), 'utf8')).join('\n');
 const keys = ['str', 'per', 'end', 'cha', 'int', 'agi', 'lck'];
 const stats = (value = 5, extra = {}) => Object.assign(Object.fromEntries(keys.map(key => [key, value])), extra);
@@ -136,6 +136,46 @@ test('新版达到十层使用第三施工位，低于十层仍限两个', async
     assert.equal(built.actions.filter(action => action.type === 'build').length, depth === 10 ? 3 : 2);
     await built.stop();
   }
+});
+
+test('新版无人机港支持第四施工位，提交前休眠则取消额外施工', async () => {
+  for (const sleeping of [false, true]) {
+    const state = view([person(1, { roomId: 5 })], [room(1, 'elevator', { floor: 1, col: 1 }),
+      ...[2, 3, 4].map(id => room(id, 'water', { builtAt: now + 10000 })), room(5, 'drone_bay')],
+      { depth: 10, resources: { scrap: 10000, parts: 100 } });
+    let mutated = false;
+    const result = await run(state, { target: true, targetRoom: 'power', targetCount: 1 }, {
+      before({ server, action, context }) {
+        if (sleeping && !action && context.__fengbaoShelterAuto.targetProgress && !mutated) {
+          mutated = true; server.state.rooms.find(room => room.id === 5).sleeping = true;
+        }
+      }
+    });
+    assert.equal(result.actions.filter(action => action.type === 'build').length, sleeping ? 0 : 1);
+    await result.stop();
+  }
+});
+
+test('新版已排队升级不会重复提交，休眠宿舍不建立全10配对', async () => {
+  const queued = await run(view([], [room(1, 'power', { upgradeQueuedAt: 0 })],
+    { resources: { scrap: 10000, parts: 100 } }), { upgrade: true });
+  assert.ok(!queued.actions.some(action => action.type === 'upgrade')); await queued.stop();
+  const state = view([person(1, { stats: stats(10) }), person(2, { stats: stats(10) })],
+    [room(1, 'quarters', { sleeping: true }), room(2, 'power')]);
+  const birth = await run(state, { birth: true });
+  assert.ok(!birth.actions.some(action => action.type === 'assign' && action.roomId === 1));
+  await birth.stop();
+});
+
+test('新版补岗激活净化穹顶，造神不会抽走唯一辅助值班者', () => {
+  const state = view([person(1, { roomId: 1, stats: stats(9) }), person(2, { stats: stats(10) }),
+    person(3, { roomId: 3, stats: stats(10) }), person(4, { roomId: 4, stats: stats(10) }),
+    person(5, { roomId: 5, stats: stats(10) })], [room(1, 'air_scrubber'), room(2, 'training', { trainStat: 'str' }),
+    room(3, 'fusion_reactor', { level: 3 }), room(4, 'hydroponics', { level: 3 }), room(5, 'water', { level: 3 })]);
+  const context = load();
+  assert.ok(!context.planShelterGod(state).assignments.some(item => item.residentId === 1));
+  state.state.residents[0].roomId = null;
+  assert.equal(context.shelterSupportVacancy(state).id, 1);
 });
 
 test('建造提交前施工位被占用时取消，不超额建造', async () => {
@@ -296,14 +336,14 @@ test('人口优化先用达标成人补空位，跳过升级施工停电房间�
   }
 });
 
-test('人口优化支持已开启自动生育的合格配对补员来源，没有9+10组合则不清理', async () => {
+test('人口优化仅将全10配对计为生育补员来源，只有9+10时不清理', async () => {
   for (const qualified of [false, true]) {
     const state = populationFixture();
     state.state.rooms[1].type = 'storage';
     // 满人口时在岗父母不受宿舍清理影响，待释放名额后才参与生育。
     state.state.residents[0].stats = stats(5);
-    state.state.residents[10].stats = stats(9);
-    state.state.residents[11].stats = stats(qualified ? 10 : 9);
+    state.state.residents[10].stats = stats(qualified ? 10 : 9);
+    state.state.residents[11].stats = stats(10);
     // 其余待岗成人都与亲本有亲属关系，避免另选到10+10。
     const result = await run(state, { population: populationOptions, birth: true });
     await result.tick(600000);
@@ -818,7 +858,7 @@ test('自动生育不使用停电宿舍，人口无出生名额时不再配对',
   }
 });
 
-test('自动生育按每项基础属性合计至少19配对，接受全9配全10及互补属性', async () => {
+test('自动生育拒绝全9配全10及互补9和10属性', async () => {
   for (const [left, right] of [
     [stats(9), stats(10)],
     [stats(10, { str: 9, int: 9 }), stats(10, { per: 9, lck: 9 })]
@@ -826,19 +866,18 @@ test('自动生育按每项基础属性合计至少19配对，接受全9配全10
     const state = view([person(1, { roomId: 1, stats: left }), person(2, { roomId: 2, stats: right })],
       [room(1, 'power'), room(2, 'training', { trainStat: 'str' }), room(3, 'quarters')]);
     const result = await run(state, { birth: true });
-    assert.deepEqual(result.server.state.residents.map(item => item.roomId), [3, 3], result.task.logs.join('\n'));
+    assert.ok(!result.actions.some(action => action.type === 'assign' && action.roomId === 3), result.task.logs.join('\n'));
     await result.tick(90000);
-    assert.deepEqual(result.server.state.residents.map(item => item.roomId), [3, 3], '合格配对不会因某项只有9被撤出');
-    result.server.state.residents.forEach(item => { item.familyCooldownUntil = now + 10000000; });
-    await result.tick();
-    assert.deepEqual(result.server.state.residents.map(item => item.roomId), [1, 2], '家庭确认后仍恢复原岗');
+    assert.ok(!result.actions.some(action => action.type === 'assign' && action.roomId === 3));
+    assert.equal(result.task.autoPairs.length, 0);
+    assert.equal(result.task.parentReturns.length, 0);
     await result.stop();
   }
 });
 
-test('任一项9加9或8加10均不能自动配对，装备不补足基础属性门槛', async () => {
+test('任一项不足10或基础属性异常均不能自动配对，装备不补足门槛', async () => {
   for (const key of keys) {
-    for (const [leftValue, rightValue] of [[9, 9], [8, 10]]) {
+    for (const [leftValue, rightValue] of [[9, 10], [10, 9], [9, 9], [8, 10], [11, 10], ['10', 10], [undefined, 10]]) {
       const state = view([person(1, { stats: stats(10, { [key]: leftValue }), outfitId: 1 }),
         person(2, { stats: stats(10, { [key]: rightValue }) })], [room(3, 'quarters')],
       { items: [{ id: 1, slot: 'outfit', bonus: { [key]: 7 } }] });
@@ -850,10 +889,10 @@ test('任一项9加9或8加10均不能自动配对，装备不补足基础属性
   }
 });
 
-test('满足19的亲子、共同父母、未成年、外出、冷却和低心情居民仍不参与新配对', async () => {
+test('全10的亲子、共同父母、未成年、外出、冷却和低心情居民仍不参与新配对', async () => {
   for (const extra of [{ parents: [2] }, { parents: [90] }, { adultAt: now + 1 },
     { away: {} }, { familyCooldownUntil: now + 1 }, { happiness: 49 }]) {
-    const state = view([person(1, { stats: stats(9), ...extra }),
+    const state = view([person(1, { stats: stats(10), ...extra }),
       person(2, { stats: stats(10), parents: [90] })], [room(3, 'quarters')]);
     const result = await run(state, { birth: true });
     assert.ok(!result.actions.some(action => action.type === 'assign' && action.roomId === 3));
@@ -861,24 +900,51 @@ test('满足19的亲子、共同父母、未成年、外出、冷却和低心情
   }
 });
 
-test('已同房的9加10会被接管，已有感情保持同房，不再调出训练', async () => {
-  for (const romance of [false, true]) {
-    const state = view([person(1, { roomId: 3, stats: stats(9),
-      romance: romance ? { partnerId: 2, progress: 0.5 } : null }),
-    person(2, { roomId: 3, stats: stats(10), romance: romance ? { partnerId: 1, progress: 0.5 } : null })],
-    [room(1, 'training', { trainStat: 'str' }), room(3, 'quarters')]);
-    const result = await run(state, { birth: true });
-    await result.tick(90000);
-    assert.deepEqual(result.server.state.residents.map(item => item.roomId), [3, 3], result.task.logs.join('\n'));
-    assert.equal(result.actions.filter(action => action.type === 'assign').length, 0);
-    await result.stop();
+test('已同房全10配对会被接管，9加10即使已有感情也调出', async () => {
+  for (const qualified of [false, true]) {
+    for (const romance of [false, true]) {
+      const state = view([person(1, { roomId: 3, stats: stats(qualified ? 10 : 9),
+        romance: romance ? { partnerId: 2, progress: 0.5 } : null }),
+      person(2, { roomId: 3, stats: stats(10), romance: romance ? { partnerId: 1, progress: 0.5 } : null })],
+      [room(1, 'training', { trainStat: 'str' }), room(3, 'quarters')]);
+      const result = await run(state, { birth: true });
+      await result.tick(90000);
+      assert.equal(result.server.state.residents.filter(item => item.roomId === 3).length, qualified ? 2 : 0, result.task.logs.join('\n'));
+      if (qualified) assert.equal(result.actions.filter(action => action.type === 'assign').length, 0);
+      await result.stop();
+    }
   }
 });
 
-test('9加10分居伴侣可重聚，9加9即使感情满也不继续占宿舍', async () => {
+test('9加10分居伴侣不再重聚，也不创建归岗占位', async () => {
+  const state = view([person(1, { roomId: 1, stats: stats(10, { lck: 9 }), romance: { partnerId: 2, progress: 1 } }),
+    person(2, { roomId: 2, stats: stats(10), romance: { partnerId: 1, progress: 1 } })],
+  [room(1, 'power'), room(2, 'training', { trainStat: 'str' }), room(3, 'quarters')]);
+  const result = await run(state, { birth: true });
+  await result.tick(90000);
+  assert.ok(!result.actions.some(action => action.type === 'assign' && action.roomId === 3), result.task.logs.join('\n'));
+  assert.equal(result.task.parentReturns.length, 0);
+  assert.equal(result.task.autoPairs.length, 0);
+  await result.stop();
+});
+
+test('已有9加10待产保留出生记录，不被重新安排为合格配对', async () => {
+  const birth = { id: 1, roomId: 3, parents: [1, 2], dueAt: now + 3600000 };
+  const state = view([person(1, { roomId: 3, stats: stats(9), familyCooldownUntil: now + 7200000 }),
+    person(2, { roomId: 3, stats: stats(10), familyCooldownUntil: now + 7200000 })],
+  [room(3, 'quarters')], { births: [birth] });
+  const result = await run(state, { birth: true });
+  await result.tick(90000);
+  assert.deepEqual(result.server.state.births, [birth]);
+  assert.equal(result.task.autoPairs.length, 0);
+  assert.ok(!result.actions.some(action => action.type === 'dismiss'));
+  await result.stop();
+});
+
+test('全10分居伴侣可重聚，9加10即使感情满也不继续占宿舍', async () => {
   for (const qualify of [true, false]) {
-    const state = view([person(1, { roomId: 3, stats: stats(9), romance: { partnerId: 2, progress: 1 } }),
-      person(2, { roomId: qualify ? null : 3, stats: stats(qualify ? 10 : 9), romance: { partnerId: 1, progress: 1 } })],
+    const state = view([person(1, { roomId: 3, stats: stats(qualify ? 10 : 9), romance: { partnerId: 2, progress: 1 } }),
+      person(2, { roomId: qualify ? null : 3, stats: stats(10), romance: { partnerId: 1, progress: 1 } })],
     [room(3, 'quarters')]);
     const result = await run(state, { birth: true });
     assert.deepEqual(result.server.state.residents.map(item => item.roomId), qualify ? [3, 3] : [null, null],
@@ -887,9 +953,9 @@ test('9加10分居伴侣可重聚，9加9即使感情满也不继续占宿舍', 
   }
 });
 
-test('门卫调度为9加10单身和已有伴侣保留生育机会', async () => {
+test('门卫调度为全10单身和已有伴侣保留生育机会', async () => {
   for (const romance of [false, true]) {
-    const state = view([person(1, { stats: stats(9), romance: romance ? { partnerId: 2, progress: 0.5 } : null }),
+    const state = view([person(1, { stats: stats(10), romance: romance ? { partnerId: 2, progress: 0.5 } : null }),
       person(2, { stats: stats(10), romance: romance ? { partnerId: 1, progress: 0.5 } : null }), person(3)],
     [room(1, 'door'), room(3, 'quarters', { level: 2 })]);
     const result = await run(state, { birth: true });
@@ -898,27 +964,23 @@ test('门卫调度为9加10单身和已有伴侣保留生育机会', async () =>
   }
 });
 
-test('优先匹配伴侣较少者，两个全10和两个全9组成两组合格配对', async () => {
+test('两个全10和两个全9只安排全10的一组', async () => {
   const state = view([person(1, { stats: stats(10) }), person(2, { stats: stats(10) }),
     person(3, { stats: stats(9) }), person(4, { stats: stats(9) })], [room(3, 'quarters'), room(4, 'quarters')]);
   const result = await run(state, { birth: true });
-  assert.equal(result.task.autoPairs.length, 2, result.task.logs.join('\n'));
-  for (const pair of result.task.autoPairs) {
-    const members = Array.from(pair.ids, id => result.server.state.residents.find(item => item.id === id));
-    assert.deepEqual(members.map(item => item.stats.str).sort((a, b) => a - b), [9, 10]);
-  }
-  assert.equal(new Set(result.task.autoPairs.map(pair => pair.roomId)).size, 2);
+  assert.equal(result.task.autoPairs.length, 1, result.task.logs.join('\n'));
+  assert.deepEqual(Array.from(result.task.autoPairs[0].ids).sort((a, b) => a - b), [1, 2]);
   await result.stop();
 });
 
-test('合并宿舍按跨组亲属关系规避互配，非亲属9加9不能混住', async () => {
+test('合并宿舍不因跨组亲属关系放宽全10门槛', async () => {
   for (const relatives of [false, true]) {
     const state = view([person(1, { stats: stats(10) }), person(2, { stats: stats(10) }),
       person(3, { stats: stats(9), parents: relatives ? [90, 91] : [] }),
       person(4, { stats: stats(9), parents: relatives ? [90, 91] : [] })], [room(3, 'quarters', { width: 3 })]);
     const result = await run(state, { birth: true });
-    assert.equal(result.task.autoPairs.length, relatives ? 2 : 1, result.task.logs.join('\n'));
-    assert.equal(result.server.state.residents.filter(item => item.roomId === 3).length, relatives ? 4 : 2);
+    assert.equal(result.task.autoPairs.length, 1, result.task.logs.join('\n'));
+    assert.deepEqual(result.server.state.residents.filter(item => item.roomId === 3).map(item => item.id), [1, 2]);
     await result.stop();
   }
 });
@@ -930,7 +992,7 @@ test('四名全10仍可在合并宿舍同时安排两组', async () => {
   await result.stop();
 });
 
-test('已同房两组9加10中低属性成员为亲属时都保留，否则只保留安全的一组', async () => {
+test('已同房的全9成员即使互为亲属也撤出，只接管全10组合', async () => {
   for (const relatives of [false, true]) {
     const state = view([person(1, { roomId: 3, stats: stats(10) }), person(2, { roomId: 3, stats: stats(10) }),
       person(3, { roomId: 3, stats: stats(9), parents: relatives ? [90, 91] : [] }),
@@ -938,8 +1000,7 @@ test('已同房两组9加10中低属性成员为亲属时都保留，否则只�
     [room(3, 'quarters', { width: 3 })]);
     const result = await run(state, { birth: true });
     await result.tick(90000);
-    assert.equal(result.server.state.residents.filter(item => item.roomId === 3).length, relatives ? 4 : 2,
-      result.task.logs.join('\n'));
+    assert.deepEqual(result.server.state.residents.filter(item => item.roomId === 3).map(item => item.id), [1, 2], result.task.logs.join('\n'));
     await result.stop();
   }
 });
@@ -961,9 +1022,9 @@ test('重复接管合并宿舍时，已有未建立感情的配对仍计入两�
   await result.stop();
 });
 
-test('提交前重新核对双方基础属性，一方降为9加9时不再调入并可归岗', async () => {
+test('提交前重新核对双方基础属性，一项降为9加10时不再调入并可归岗', async () => {
   for (const changeAfterFirst of [false, true]) {
-    const state = view([person(1, { roomId: 1, stats: stats(9) }), person(2, { roomId: 2, stats: stats(10) })],
+    const state = view([person(1, { roomId: 1, stats: stats(10) }), person(2, { roomId: 2, stats: stats(10) })],
       [room(1, 'power'), room(2, 'training', { trainStat: 'str' }), room(3, 'quarters')]);
     let changed = false;
     const result = await run(state, { birth: true }, { before({ server, action, context, actions }) {

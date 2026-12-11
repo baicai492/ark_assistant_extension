@@ -5,7 +5,7 @@ const { randomUUID } = require('node:crypto');
 const { test } = require('node:test');
 const vm = require('node:vm');
 
-const planner = readFileSync(join(__dirname, 'planner.js'), 'utf8');
+const planner = readFileSync(join(__dirname, '..', 'shared/shelter-rules.js'), 'utf8') + '\n' + readFileSync(join(__dirname, 'planner.js'), 'utf8');
 const runner = readFileSync(join(__dirname, 'runner.js'), 'utf8');
 const now = 1000000;
 const stats = values => ({ str: 3, per: 3, end: 3, cha: 3, int: 3, agi: 3, lck: 3, ...values });
@@ -251,6 +251,7 @@ test('装备任务也阻止其他任务调动、改名或启动托管', async ()
       __fengbaoEquipmentAssignment: { running: true }, setTimeout, clearTimeout,
       fetch: async () => { requests++; throw new Error('不应提交请求'); }
     });
+    if (file === 'workforce/runner.js') vm.runInContext(readFileSync(join(__dirname, '..', 'shared/shelter-rules.js'), 'utf8'), context);
     if (file === 'workforce/runner.js') vm.runInContext(readFileSync(join(__dirname, '..', 'workforce/planner.js'), 'utf8'), context);
     if (file === 'pairing/assign.js') for (const dependency of ['resident-state.js', 'skip-unavailable.js']) {
       vm.runInContext(readFileSync(join(__dirname, '../pairing', dependency), 'utf8'), context);
