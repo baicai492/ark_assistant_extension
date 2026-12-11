@@ -470,4 +470,3 @@ function shelterSupportVacancy(view, assignments = []) {
   }
   return null;
 }
-
