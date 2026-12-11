@@ -348,7 +348,7 @@ test('等待归岗的居民和原岗位空位均不参与一键重排，训练�
   const state = basic();
   state.state.residents.push(person(3), person(4), person(5, { roomId: 2 }));
   const result = await run(state);
-  vm.runInContext(readFileSync(join(__dirname, '..', 'workforce/planner.js'), 'utf8'), result.context);
+  vm.runInContext(readFileSync(join(__dirname, '..', 'shared/shelter-rules.js'), 'utf8') + '\n' + readFileSync(join(__dirname, '..', 'workforce/planner.js'), 'utf8'), result.context);
   for (const reassignTraining of [false, true]) {
     const plan = result.context.planWorkforce(result.server, { reassignTraining });
     assert.ok(plan.excluded.some(item => item.id === 1));
@@ -400,7 +400,7 @@ test('挂载与托管同时运行时，门外暂移居民不会被当作新人�
   state.state.residents.push(person(3, { roomId: 3 }));
   const result = await run(state);
   result.server.state.explorers = [];
-  vm.runInContext(readFileSync(join(__dirname, '..', 'workforce/planner.js'), 'utf8') + '\n' +
+  vm.runInContext(readFileSync(join(__dirname, '..', 'shared/shelter-rules.js'), 'utf8') + String.fromCharCode(10) + readFileSync(join(__dirname, '..', 'workforce/planner.js'), 'utf8') + '\n' +
     readFileSync(join(__dirname, '..', 'stewardship/runner.js'), 'utf8'), result.context);
   const autoActions = [];
   result.context.fetch = async (url, init) => {

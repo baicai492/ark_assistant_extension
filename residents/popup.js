@@ -185,7 +185,7 @@ async function refresh(mode) {
   list.replaceChildren();
   status.textContent = '正在读取全部居民…';
   try {
-    const [injection] = await chrome.scripting.executeScript({ target: { tabId }, files: ['residents/content.js'] });
+    const [injection] = await chrome.scripting.executeScript({ target: { tabId }, files: ['shared/shelter-rules.js', 'residents/content.js'] });
     if (injection.result.error) throw new Error(injection.result.error);
     show(injection.result, mode);
     if (mode === 'distribution') distributionData = injection.result;

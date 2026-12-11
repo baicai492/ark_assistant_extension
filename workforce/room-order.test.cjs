@@ -4,7 +4,8 @@ const { join } = require('node:path');
 const vm = require('node:vm');
 const { test } = require('node:test');
 const context = vm.createContext({});
-vm.runInContext(readFileSync(join(__dirname, 'room-planner.js'), 'utf8'), context);
+vm.runInContext(readFileSync(join(__dirname, '..', 'shared/shelter-rules.js'), 'utf8'), context);
+  vm.runInContext(readFileSync(join(__dirname, 'room-planner.js'), 'utf8'), context);
 const room = (id, type, floor, col, extra = {}) => ({ id, type, floor, col, level: 1, width: 1, builtAt: 0, upgradeAt: null, incident: null, craft: null, ...extra });
 const state = () => ({ serverTime: 1000, state: { depth: 2, residents: [], rooms: [room(1, 'elevator', 1, 1), room(2, 'elevator', 2, 1), room(3, 'power', 1, 2), room(4, 'storage', 2, 2)] } });
 

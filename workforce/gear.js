@@ -12,10 +12,7 @@ function planOutfits(view) {
   // 与游戏房间定义一致：岗位需要哪项基础属性就穿对应服装。
   // 训练速度只按基础属性计算，服装不影响训练，因此训练室不分配服装；
   // 宿舍、门外和仓库也不产生属性收益。大门按耐力。
-  const statByRoom = {
-    door: 'end', power: 'str', diner: 'agi', water: 'per', scrap: 'end',
-    medbay: 'int', workshop: 'int', armory: 'str', tailor: 'cha', sorter: 'lck'
-  };
+  const statByRoom = { ...Object.fromEntries(Object.entries(shelterRoomTypes).filter(([, d]) => d.base > 0).map(([type, d]) => [type, d.stat])), door: 'end', armory: 'str', tailor: 'cha' };
   const rooms = new Map(state.rooms.map(room => [room.id, room]));
   const items = state.items.filter(item => item?.slot === 'outfit' && item.bonus && typeof item.bonus === 'object' &&
     keys.every(key => item.bonus[key] == null || Number.isFinite(item.bonus[key])));

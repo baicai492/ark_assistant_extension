@@ -40,22 +40,22 @@
         <div class="option-row"><label for="population-total">淘汰基础总属性低于</label><input id="population-total" type="number" min="1" max="70" step="1" value="60" required disabled><span>的待岗居民</span></div>
         <div class="option-row"><label for="population-min-idle">至少待岗人数</label><input id="population-min-idle" type="number" min="2" max="200" step="1" value="5" required disabled></div>
         <p class="note">人口已满（含待产），且达到上述人数连续待岗 10 分钟后，从低分到高分处理。每轮最多 1 人，两次至少间隔 10 分钟；有空余人口名额时等待补员。</p>
-        <p class="note">先让达标成人补生产空位。须有能达到补员底线的来源才遣散：电台各等级新人总分上限为 35/42/49，暂停招募时不计；默认 60 分需要已开启自动生育且有合格配对。启用后新来的电台成人也按此总属性底线筛选；生育沿用每项 9＋10 的配对条件，子代属性仍受游戏随机浮动影响。</p>
+        <p class="note">先让达标成人补生产空位。须有能达到补员底线的来源才遣散：电台各等级新人总分上限为 35/42/49，暂停招募时不计；默认 60 分需要已开启自动生育且有合格配对。启用后新来的电台成人也按此总属性底线筛选；自动生育仅允许双方七项基础属性全为 10（10＋10），装备不计入；子代属性仍受游戏随机浮动影响。</p>
         <p class="note">只计算基础属性，等于阈值保留。锁定、赠送、岗位、训练、儿童、外出、家庭、配对、救援、任务、★亲本及携带装备的居民保留。房间升级、施工、停电或有事故时不补入。</p>
         <p class="warning">遣散后无法找回；结果不明时停止托管，请核对居民名单。</p>
       </fieldset>
     </details>
     <details id="god-section" class="feature">
-      <summary><input id="god-enabled" type="checkbox" aria-label="启用造神计划"><span>造神计划</span><button class="help-button" type="button" aria-label="造神计划说明" title="优先训练允许属性尚未练满的居民，按基础属性总和排序，并保护电粮水收支。魅力和幸运由训练偏好独立控制，默认关闭。&#10;&#10;当前属性练满后转练下一项；允许属性全部练满后转生产，岗位满员则到门外等待。名字含 ★ 的亲本保留姓名，并在此显示训练进度与下一站。每 30 秒检查练满和空闲岗位，不必等完整托管间隔。&#10;&#10;事件和救援归岗期间暂停训练调动。儿童、外出、任务队员、门卫、制作岗位和挂载归岗居民受保护。自动生育要求双方七项基础属性逐项相加至少 19，装备不计入。">?</button></summary>
+      <summary><input id="god-enabled" type="checkbox" aria-label="启用造神计划"><span>造神计划</span><button class="help-button" type="button" aria-label="造神计划说明" title="优先训练允许属性尚未练满的居民，按基础属性总和排序，并保护电粮水收支。魅力和幸运由训练偏好独立控制，默认关闭。&#10;&#10;当前属性练满后转练下一项；允许属性全部练满后转生产，岗位满员则到门外等待。名字含 ★ 的亲本保留姓名，并在此显示训练进度与下一站。每 30 秒检查练满和空闲岗位，不必等完整托管间隔。&#10;&#10;事件和救援归岗期间暂停训练调动。儿童、外出、任务队员、门卫、制作岗位和挂载归岗居民受保护。自动生育仅允许双方七项基础属性全为 10，装备不计入。">?</button></summary>
       <section class="feature-options" aria-label="造神亲本训练情况">
         <p id="god-status" class="hint" role="status">勾选后读取造神亲本训练情况。</p>
         <ul id="god-parents" aria-label="造神亲本训练进度"></ul>
       </section>
     </details>
     <details id="birth-section" class="feature">
-      <summary><input id="birth-enabled" type="checkbox" aria-label="启用自动生育"><span>自动生育</span><button class="help-button" type="button" aria-label="自动生育说明" title="按组合筛选：双方七项基础属性逐项相加至少 19（9＋10 或 10＋10，装备不计入），且成年在家、心情至少 50、无家庭冷却及近亲关系。单格宿舍一组，合并宿舍最多两组；未建立感情的跨组亲属可同房，其余跨组组合也须达标，避免互配成 9＋9。已有伴侣、待产和外出占位均计入规划。为现有配对预留出生名额，人口或宿舍无空位时等待。&#10;&#10;扩展主动配对会挂载原生产或训练岗位；确认双方本次进入家庭冷却或待产后各自归岗。升级、施工、停电、事故、满员或原用途变化时保留原岗记录等待；手动改岗后不强拉回。可点“结束自动配对并归岗”，停止新增配对并请求已有记录归岗。&#10;&#10;成年子代按训练偏好优先训练，无训练空位则安排生产；允许属性练满后上岗。已有感情关系与宿舍人口配额继续由自动流程维护，减少来回搬动。每 30 秒检查一次。">?</button></summary>
+      <summary><input id="birth-enabled" type="checkbox" aria-label="启用自动生育"><span>自动生育</span><button class="help-button" type="button" aria-label="自动生育说明" title="双方七项基础属性必须全为 10（仅 10＋10，9＋10 不可配，装备不计入），且成年在家、心情至少 50、无家庭冷却及近亲关系。单格宿舍一组，合并宿舍最多两组；未建立感情的跨组亲属可同房，其余跨组组合也须双方全 10，避免不达标的交叉配对。已有伴侣、待产和外出占位均计入规划。为现有配对预留出生名额，人口或宿舍无空位时等待。&#10;&#10;扩展主动配对会挂载原生产或训练岗位；确认双方本次进入家庭冷却或待产后各自归岗。升级、施工、停电、事故、满员或原用途变化时保留原岗记录等待；手动改岗后不强拉回。可点“结束自动配对并归岗”，停止新增配对并请求已有记录归岗。&#10;&#10;成年子代按训练偏好优先训练，无训练空位则安排生产；允许属性练满后上岗。已有感情关系与宿舍人口配额继续由自动流程维护，减少来回搬动。每 30 秒检查一次。">?</button></summary>
       <section class="feature-options" aria-label="自动生育设置">
-        <p class="note">双方每项基础属性合计至少 19：9＋10、10＋10 可配，9＋9 不可配；装备不计入。跨组亲属可同房，预定配对双方必须非亲属。</p>
+        <p class="note">仅允许双方七项基础属性全为 10（10＋10）；任一项为 9 均不可配，装备不计入。跨组亲属可同房，预定配对双方必须非亲属。</p>
         <p class="note">自动生育的子代不会再次被拉回宿舍配对，成年后优先训练或上岗。</p>
       </section>
     </details>
@@ -109,7 +109,20 @@
             <option value="armory">武器工坊</option>
             <option value="tailor">服装工坊</option>
             <option value="radio">电台</option>
-            <option value="sorter">垃圾分拣站</option>
+            <option value="sorter">垃圾分拣站（玩法等级 5）</option>
+            <option value="freight_hub">跨界货运站（玩法等级 6）</option>
+            <option value="battery_bank">蓄电阵列（玩法等级 7）</option>
+            <option value="smelter">精密冶炼炉（玩法等级 8）</option>
+            <option value="cooling_tower">地热冷却塔（玩法等级 8）</option>
+            <option value="hydroponics">水培温室（玩法等级 9）</option>
+            <option value="air_scrubber">空气净化穹顶（玩法等级 9）</option>
+            <option value="radar_station">深空雷达站（玩法等级 8）</option>
+            <option value="fusion_reactor">核聚变堆（玩法等级 10）</option>
+            <option value="munitions_plant">弹药与军械厂（玩法等级 10）</option>
+            <option value="mod_bench">装备改装台（玩法等级 10）</option>
+            <option value="drone_bay">无人机港（玩法等级 11）</option>
+            <option value="surface_turret">地表哨塔（玩法等级 10）</option>
+            <option value="awakening_pod">基因觉醒舱（玩法等级 12）</option>
           </select>
           <input id="target-count" type="number" aria-label="目标建造格数" min="1" step="1" value="12" required>
           <span>格</span>
@@ -136,7 +149,7 @@
     <section class="feature-options">
       <label><input id="train-charisma" type="checkbox">允许魅力训练</label>
       <label><input id="train-luck" type="checkbox">允许幸运训练</label>
-      <p class="hint">造神、子代和新人训练均使用这些选项；自动生育按双方每项基础属性合计至少 19 筛选。手动一键安排仍有独立的训练室重排选项。</p>
+      <p class="hint">造神、子代和新人训练均使用这些选项；自动生育仅筛选双方七项基础属性全为 10 的组合。手动一键安排仍有独立的训练室重排选项。</p>
     </section>
   </details>
   <div class="actions"><button id="return-parents" type="button" disabled>结束自动配对并归岗</button></div>
@@ -146,6 +159,7 @@
   <div class="log-head"><label for="logs">运行日志</label><span class="log-actions"><button id="clear-logs" class="log-export" type="button">清空日志</button><button id="export-logs" class="log-export" type="button">导出日志</button></span></div>
   <textarea id="logs" readonly aria-label="托管运行日志" placeholder="开启后记录事件、新居民和废土处理结果"></textarea>
   <p id="log-file" class="hint" role="status"></p>
+  <script src="../shared/shelter-rules.js"></script>
   <script src="../shared/settings-storage.js"></script>
   <script src="settings.js"></script>
   <script src="popup.js"></script>

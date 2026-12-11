@@ -4,8 +4,8 @@ function planShelterGod(view, excludedIds = new Set(), onlyFinishedTraining = fa
   const now = view.serverTime;
   const keys = ['str', 'per', 'end', 'cha', 'int', 'agi', 'lck'];
   const labels = { str: '力量', per: '感知', end: '耐力', cha: '魅力', int: '智力', agi: '敏捷', lck: '幸运' };
-  const production = { str: ['power'], per: ['water'], agi: ['diner'], int: ['workshop', 'medbay'], end: ['scrap'], cha: ['radio'], lck: ['sorter'] };
-  const names = { power: '发电站', water: '净水站', diner: '餐厅', workshop: '零件工坊', medbay: '医务室', scrap: '废料回收站', radio: '电台', sorter: '垃圾分拣站' };
+  const production = Object.fromEntries(keys.map(key => [key, Object.entries(shelterRoomTypes).filter(([, d]) => d.assignable && !d.support && d.stat === key).map(([type]) => type)]));
+  const names = Object.fromEntries(Object.entries(shelterRoomTypes).filter(([, d]) => d.assignable).map(([type, d]) => [type, d.name]));
   const total = resident => keys.reduce((sum, key) => sum + resident.stats[key], 0);
   options = workforceOptions(options);
   const trainingKeys = keys.filter(key => key !== 'cha' || options.trainCharisma).filter(key => key !== 'lck' || options.trainLuck);
@@ -25,7 +25,7 @@ function planShelterGod(view, excludedIds = new Set(), onlyFinishedTraining = fa
   const assignments = [], parents = [];
   const roomName = room => `${room.type === 'training' ? `${labels[room.trainStat]}训练室` : names[room.type]}（${room.floor} 层，房间 ${room.id}）`;
   const availableTraining = rooms.filter(room => room.type === 'training' && room.builtAt <= now &&
-    room.upgradeAt === null && !room.incident && !room.unpowered);
+    room.upgradeAt === null && !room.sleeping && !room.incident && !room.unpowered);
   const pendingParents = new Set((view.state.births ?? []).flatMap(birth => birth.parents));
   const occupants = room => occupancy.get(room.id) ?? 0;
   const freeSlots = room => room.width * 2 - occupants(room);
@@ -52,11 +52,15 @@ function planShelterGod(view, excludedIds = new Set(), onlyFinishedTraining = fa
   function chooseJob(resident) {
     const free = room => room.width * 2 - occupants(room);
     const candidates = rooms.filter(room => names[room.type] && room.type !== 'training' && room.builtAt <= now &&
-      room.upgradeAt === null && !room.incident && !room.unpowered && free(room) > 0);
+      room.upgradeAt === null && !room.sleeping && !room.incident && !room.unpowered && free(room) > 0);
     if (model) {
       const net = model.net(assignments);
       const deficits = ['power', 'food', 'water'].filter(key => net[key] < 0).sort((left, right) => net[left] - net[right]);
       // 缺口补齐后优先零件工坊，再废料回收站、医务室，最后电台；零件不能把废料吃成负数。
+      if (!deficits.length) {
+        const support = shelterSupportVacancy(view, assignments);
+        if (support) return support;
+      }
       const order = [...deficits, 'parts', 'scrap', 'stimpak'];
       for (const resource of order) {
         const options = candidates.filter(room => model.types[room.type]?.resource === resource)
@@ -68,7 +72,7 @@ function planShelterGod(view, excludedIds = new Set(), onlyFinishedTraining = fa
       }
       // 没有缺口且零件工坊、废料回收站、医务室、电台都满员时，把空闲居民补进电力、
       // 食物、净水等还有空位的生产房间，避免有人闲置而资源库存长期不满。
-      const spare = candidates.filter(room => room.type !== 'radio')
+      const spare = candidates.filter(room => model.types[room.type]?.base > 0)
         .sort((left, right) => right.level - left.level || right.width - left.width ||
           left.floor - right.floor || left.id - right.id);
       if (spare.length) return spare[0];
@@ -145,6 +149,7 @@ function planShelterGod(view, excludedIds = new Set(), onlyFinishedTraining = fa
       const room = rooms.find(item => item.id === roomId);
       if (!room || room.type === 'quarters' || room.type === 'storage' || room.type === 'training' || room.type === 'door') return false;
       if (room.incident || room.craft) return false;
+      if (model?.holdsSupport(resident, assignments)) return false;
     }
     if (pendingParents.has(resident.id) || trainingDone(resident)) return false;
     // 刚被资源补缺、配对等流程搬过的居民本轮不再转岗，避免同一个人被连续搬两次。
