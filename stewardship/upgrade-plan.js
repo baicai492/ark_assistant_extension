@@ -4,21 +4,71 @@
 var shelterUpgradeGroups = [
   'power', 'scrap', 'workshop', 'diner', 'water',
   'quarters', 'storage', 'training', 'armory', 'tailor', 'door',
-  'medbay', 'radio', 'sorter'
+  'medbay', 'radio', 'sorter',
+  'smelter', 'hydroponics', 'fusion_reactor', 'battery_bank', 'cooling_tower',
+  'air_scrubber', 'drone_bay', 'mod_bench', 'munitions_plant', 'surface_turret',
+  'radar_station', 'freight_hub', 'awakening_pod'
 ];
 var shelterUpgradeLabels = {
   power: '发电站', scrap: '废料回收站', workshop: '零件工坊', diner: '餐厅', water: '净水站',
   quarters: '宿舍', storage: '仓库', training: '训练室', armory: '武器工坊', tailor: '服装工坊', door: '大门',
-  medbay: '医务室', radio: '电台', sorter: '垃圾分拣站'
+  medbay: '医务室', radio: '电台', sorter: '垃圾分拣站',
+  smelter: '精密冶炼炉', hydroponics: '水培温室', fusion_reactor: '核聚变堆', battery_bank: '蓄电阵列',
+  cooling_tower: '地热冷却塔', air_scrubber: '空气净化穹顶', drone_bay: '无人机港', mod_bench: '装备改装台',
+  munitions_plant: '弹药与军械厂', surface_turret: '地表哨塔', radar_station: '深空雷达站',
+  freight_hub: '跨界货运站', awakening_pod: '基因觉醒舱'
 };
 // 游戏房间的基础造价；大门升级固定按 400 计算，电梯不能升级。
 var shelterUpgradeBaseCost = {
   door: 400, power: 100, diner: 100, water: 100, scrap: 80, quarters: 120,
-  storage: 80, medbay: 300, training: 400, workshop: 500, armory: 600, tailor: 600, radio: 800, sorter: 450
+  storage: 80, medbay: 300, training: 400, workshop: 500, armory: 600, tailor: 600, radio: 800, sorter: 450,
+  freight_hub: 550, battery_bank: 500, smelter: 700, cooling_tower: 650, hydroponics: 750,
+  air_scrubber: 800, radar_station: 650, fusion_reactor: 1100, mod_bench: 900, munitions_plant: 950,
+  drone_bay: 1000, surface_turret: 950, awakening_pod: 1500
+};
+// 开局建造等级不够时，新建造面板会提示“需要玩法等级 N 解锁”；与站点建造面板一致（电梯不可建）。
+var shelterUpgradeUnlockLevel = {
+  storage: 2, medbay: 3, training: 4, sorter: 5, workshop: 5, armory: 6, tailor: 6,
+  freight_hub: 6, battery_bank: 7, radio: 8, smelter: 8, cooling_tower: 8, radar_station: 8,
+  hydroponics: 9, air_scrubber: 9, fusion_reactor: 10, munitions_plant: 10, mod_bench: 10,
+  surface_turret: 10, drone_bay: 11, awakening_pod: 12
+};
+// 进阶建筑还要在方舟大世界科技树研发对应科技后才能在建造面板选择。
+var shelterUpgradeTech = {
+  radar_station: { key: 'tech_deep_radar', name: '深空灾变遥感' },
+  fusion_reactor: { key: 'tech_fusion_core', name: '受控核聚变腔' },
+  munitions_plant: { key: 'tech_munitions', name: '精密军械流水线' },
+  mod_bench: { key: 'tech_mod_bench', name: '星核装备精工' },
+  drone_bay: { key: 'tech_drone_network', name: '自主巡检机群' },
+  surface_turret: { key: 'tech_surface_defense', name: '自动防卫炮塔' },
+  awakening_pod: { key: 'tech_awakening_lab', name: '星核基因觉醒' }
 };
 
+// 无人机港有人值班且正常供电时同时施工上限 +1，至多 4 项。
+function shelterDroneBayActive(view) {
+  const now = view?.serverTime;
+  const residents = Array.isArray(view?.state?.residents) ? view.state.residents : [];
+  return (Array.isArray(view?.state?.rooms) ? view.state.rooms : []).some(room => room?.type === 'drone_bay' &&
+    room.builtAt <= now && !room.sleeping && !room.unpowered && !room.incident && room.upgradeAt === null &&
+    residents.some(resident => resident.roomId === room.id && resident.deadAt === null && resident.adultAt <= now));
+}
+
 function shelterConstructionLimit(view) {
-  return Number(view?.state?.depth) >= 10 ? 3 : 2;
+  return Math.min(4, (Number(view?.state?.depth) >= 10 ? 3 : 2) + (shelterDroneBayActive(view) ? 1 : 0));
+}
+
+// 新建筑需要先在建造面板满足玩法等级和科技解锁，满足前不要提交建造，避免反复失败。
+function shelterBuildUnlockReason(view, roomType) {
+  // 玩法等级按游戏字段读取；取不到等级时不做等级拦截，交给游戏建造面板自己校验。
+  const level = Number(view?.progress?.level ?? view?.state?.progress?.level);
+  // 垃圾分拣站另有站点开关；玩家关闭后也不再提交。
+  if (roomType === 'sorter' && view?.switches?.sorterBuild === false) return '站点已关闭垃圾分拣站建造';
+  const required = shelterUpgradeUnlockLevel[roomType] ?? 0;
+  if (Number.isFinite(level) && level < required) return `需要玩法等级 ${required}，当前 ${level}`;
+  const tech = shelterUpgradeTech[roomType];
+  const unlocked = Array.isArray(view?.env?.unlockedTechs) ? view.env.unlockedTechs : [];
+  if (tech && !unlocked.includes(tech.key)) return `需要先在方舟大世界研发「${tech.name}」`;
+  return '';
 }
 
 function normalizeShelterUpgradeOrder(order) {

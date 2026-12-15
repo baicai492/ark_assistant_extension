@@ -519,14 +519,52 @@ test('自动升级保留施工位限制，挖层与造服装可独立于房间�
   await result.stop();
 });
 
-test('自动升级包含垃圾分拣站，默认排在医务室和电台之后', async () => {
+test('自动升级包含垃圾分拣站和进阶建筑，进阶建筑默认排在最后', async () => {
   const context = load();
-  assert.equal(context.shelterUpgradeGroups.at(-1), 'sorter');
-  assert.equal(context.shelterUpgradeGroups.at(-2), 'radio');
+  assert.equal(context.shelterUpgradeGroups.indexOf('sorter'), 13);
+  assert.equal(context.shelterUpgradeGroups.at(-1), 'awakening_pod');
+  assert.equal(context.shelterUpgradeGroups.length, 27);
   const state = view([], [room(1, 'sorter')], { resources: { scrap: 10000, parts: 100 } });
   const result = await run(state, { upgrade: true, upgradeOrder: ['sorter'] });
   assert.deepEqual(result.actions.filter(action => action.type === 'upgrade').map(action => action.roomId), [1]);
   await result.stop();
+});
+
+test('进阶建筑按玩法等级和科技解锁才提交建造，未解锁时队列停在该项', async () => {
+  for (const [roomType, level, techs, expected] of [
+    ['fusion_reactor', 10, ['tech_fusion_core'], 1], ['fusion_reactor', 10, [], 0], ['fusion_reactor', 9, ['tech_fusion_core'], 0],
+    ['smelter', 8, [], 1], ['smelter', 7, [], 0], ['awakening_pod', 12, ['tech_awakening_lab'], 1]]) {
+    const state = view([], [room(1, 'elevator', { floor: 1, col: 1 })],
+      { depth: 6, resources: { scrap: 10000 }, progress: { level } });
+    state.env.unlockedTechs = techs;
+    const result = await run(state, { target: true, targetRoom: roomType, targetCount: 1 });
+    if (expected) assert.equal(result.actions.filter(action => action.type === 'build').length, 1, `${roomType} ${level} ${techs}`);
+    else {
+      // 首轮可能被游戏页面里的其他任务占用而跳过；未解锁时一整轮后仍然不提交建造。
+      await result.tick();
+      await result.tick();
+      assert.ok(!result.actions.some(action => action.type === 'build'), `${roomType} ${level}`);
+      const context = load();
+      assert.notEqual(context.shelterBuildUnlockReason({ ...state, serverTime: at(12) }, roomType), '',
+        `${roomType} ${level} ${techs} 应当未解锁`);
+    }
+    await result.stop();
+  }
+});
+
+test('无人机港有人值班且正常供电时施工上限提升到四个', async () => {
+  const build = rooms => view([person(1, { roomId: rooms.find(room => room.type === 'drone_bay')?.id ?? 0 }), person(2), person(3),
+    person(4)], rooms, { depth: 10, resources: { scrap: 10000 } });
+  const rooms = [room(1, 'elevator', { floor: 1, col: 1 }), room(2, 'drone_bay', { floor: 1, col: 2 }),
+    room(3, 'power', { floor: 2, col: 2 }), room(4, 'water', { floor: 3, col: 2 })];
+  for (const [drone, expected] of [[{ type: 'drone_bay', floor: 1, col: 2, level: 1 }, 4],
+    [{ type: 'drone_bay', floor: 1, col: 2, level: 1, unpowered: true }, 3],
+    [{ type: 'drone_bay', floor: 1, col: 2, level: 1, sleeping: true }, 3]]) {
+    const state = build(rooms);
+    Object.assign(state.state.rooms[1], { builtAt: 0, upgradeAt: null, incident: null, unpowered: false, sleeping: false }, drone);
+    const context = load();
+    assert.equal(context.shelterConstructionLimit(state), expected, JSON.stringify(drone));
+  }
 });
 
 test('服装图鉴高档集齐后制作下一档，资源不足及停电工坊等待', async () => {

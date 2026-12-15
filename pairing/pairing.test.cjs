@@ -420,7 +420,7 @@ test('挂载与托管同时运行时，门外暂移居民不会被当作新人�
   assert.equal(result.context.__fengbaoShelterAuto.cycleRunning, false);
   const auto = result.context.__fengbaoShelterAuto;
   auto.stopRequested = true;
-  auto.wake();
+  await auto.wake?.();
   for (let turn = 0; auto.running && turn < 20; turn++) await new Promise(setImmediate);
   assert.equal(auto.running, false);
   assert.equal(result.server.state.residents[2].roomId, null);

@@ -4,8 +4,14 @@ function planShelterGod(view, excludedIds = new Set(), onlyFinishedTraining = fa
   const now = view.serverTime;
   const keys = ['str', 'per', 'end', 'cha', 'int', 'agi', 'lck'];
   const labels = { str: '力量', per: '感知', end: '耐力', cha: '魅力', int: '智力', agi: '敏捷', lck: '幸运' };
-  const production = { str: ['power'], per: ['water'], agi: ['diner'], int: ['workshop', 'medbay'], end: ['scrap'], cha: ['radio'], lck: ['sorter'] };
-  const names = { power: '发电站', water: '净水站', diner: '餐厅', workshop: '零件工坊', medbay: '医务室', scrap: '废料回收站', radio: '电台', sorter: '垃圾分拣站' };
+  const production = { str: ['power', 'smelter', 'munitions_plant', 'surface_turret'], per: ['water', 'hydroponics', 'radar_station'],
+    agi: ['diner', 'drone_bay'], int: ['workshop', 'medbay', 'fusion_reactor', 'air_scrubber', 'mod_bench', 'awakening_pod'],
+    end: ['scrap', 'cooling_tower'], cha: ['radio', 'freight_hub'], lck: ['sorter'] };
+  const names = { power: '发电站', water: '净水站', diner: '餐厅', workshop: '零件工坊', medbay: '医务室', scrap: '废料回收站',
+    radio: '电台', sorter: '垃圾分拣站', smelter: '精密冶炼炉', hydroponics: '水培温室', fusion_reactor: '核聚变堆',
+    battery_bank: '蓄电阵列', cooling_tower: '地热冷却塔', air_scrubber: '空气净化穹顶', drone_bay: '无人机港',
+    mod_bench: '装备改装台', munitions_plant: '弹药与军械厂', surface_turret: '地表哨塔', radar_station: '深空雷达站',
+    freight_hub: '跨界货运站', awakening_pod: '基因觉醒舱' };
   const total = resident => keys.reduce((sum, key) => sum + resident.stats[key], 0);
   options = workforceOptions(options);
   const trainingKeys = keys.filter(key => key !== 'cha' || options.trainCharisma).filter(key => key !== 'lck' || options.trainLuck);

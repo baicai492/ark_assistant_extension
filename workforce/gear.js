@@ -14,7 +14,10 @@ function planOutfits(view) {
   // 宿舍、门外和仓库也不产生属性收益。大门按耐力。
   const statByRoom = {
     door: 'end', power: 'str', diner: 'agi', water: 'per', scrap: 'end',
-    medbay: 'int', workshop: 'int', armory: 'str', tailor: 'cha', sorter: 'lck'
+    medbay: 'int', workshop: 'int', armory: 'str', tailor: 'cha', sorter: 'lck',
+    smelter: 'str', hydroponics: 'per', fusion_reactor: 'int', freight_hub: 'cha',
+    air_scrubber: 'int', radar_station: 'per', cooling_tower: 'end', munitions_plant: 'str',
+    mod_bench: 'int', drone_bay: 'agi', surface_turret: 'str', awakening_pod: 'int'
   };
   const rooms = new Map(state.rooms.map(room => [room.id, room]));
   const items = state.items.filter(item => item?.slot === 'outfit' && item.bonus && typeof item.bonus === 'object' &&

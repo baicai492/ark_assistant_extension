@@ -82,7 +82,11 @@ let logSignature = '';
 const upgradeLabels = {
   power: '发电站', scrap: '废料回收站', workshop: '零件工坊', diner: '餐厅', water: '净水站',
   quarters: '宿舍', storage: '仓库', training: '训练室', armory: '武器工坊', tailor: '服装工坊', door: '大门',
-  medbay: '医务室', radio: '电台', sorter: '垃圾分拣站'
+  medbay: '医务室', radio: '电台', sorter: '垃圾分拣站',
+  smelter: '冶炼炉', hydroponics: '水培温室', fusion_reactor: '核聚变堆', battery_bank: '蓄电阵列',
+  cooling_tower: '地热冷却塔', air_scrubber: '空气净化穹顶', drone_bay: '无人机港', mod_bench: '装备改装台',
+  munitions_plant: '弹药与军械厂', surface_turret: '地表哨塔', radar_station: '深空雷达站',
+  freight_hub: '跨界货运站', awakening_pod: '基因觉醒舱'
 };
 const defaultUpgradeOrder = Object.keys(upgradeLabels);
 let upgradeOrder = defaultUpgradeOrder.slice();
@@ -141,7 +145,11 @@ function moveUpgrade(key, delta) {
 const targetRoomLabels = {
   power: '发电站', diner: '餐厅', water: '净水站', scrap: '废料回收站', quarters: '宿舍', storage: '仓库',
   medbay: '医务室', training: '训练室', workshop: '零件工坊', armory: '武器工坊', tailor: '服装工坊',
-  radio: '电台', sorter: '垃圾分拣站'
+  radio: '电台', sorter: '垃圾分拣站',
+  smelter: '冶炼炉', hydroponics: '水培温室', fusion_reactor: '核聚变堆', battery_bank: '蓄电阵列',
+  cooling_tower: '地热冷却塔', air_scrubber: '空气净化穹顶', drone_bay: '无人机港', mod_bench: '装备改装台',
+  munitions_plant: '弹药与军械厂', surface_turret: '地表哨塔', radar_station: '深空雷达站',
+  freight_hub: '跨界货运站', awakening_pod: '基因觉醒舱'
 };
 const targetStatLabels = { str: '力量', per: '感知', end: '耐力', cha: '魅力', int: '智力', agi: '敏捷', lck: '幸运' };
 let targetQueue = [], targetQueueSignature = '';

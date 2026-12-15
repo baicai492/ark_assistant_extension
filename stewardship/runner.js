@@ -366,7 +366,8 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
       await read();
       if (stopped() || activeConstructionCount() >= shelterConstructionLimit(view)) return false;
       if (action.type === 'build') {
-        if (action.room === 'sorter' && (view.switches?.sorterBuild === false || Number(view.progress?.level) < 5)) return false;
+        if (action.room === 'sorter' && view.switches?.sorterBuild === false) return false;
+        if (typeof shelterBuildUnlockReason === 'function' && shelterBuildUnlockReason(view, action.room)) return false;
         if (shelterTargetFloorSpot(view, action.floor, action.room, action.trainStat) !== action.col ||
             Number(view.state.resources?.scrap) < shelterTargetCost(view, action.room)) return false;
       } else {
@@ -1734,8 +1735,11 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
       const room = item.room;
       const count = Math.max(0, Math.floor(Number(item.count) || 0));
       if (!room || count < 1 || !shelterTargetBuildable.includes(room)) return false;
-      if (room === 'sorter' && (view.switches?.sorterBuild === false || Number(view.progress?.level) < 5)) {
-        logQuiet('target:sorter-locked', '目标建造：垃圾分拣站尚未解锁，需要玩法等级 5 且开放建造。', 60 * 60000);
+      const unlockReason = typeof shelterBuildUnlockReason === 'function' ? shelterBuildUnlockReason(view, room) : '';
+      if (unlockReason) {
+        const wait = room === 'sorter' && view.switches?.sorterBuild === false
+          ? '站点已关闭垃圾分拣站建造' : `尚未解锁（${unlockReason}）`;
+        logQuiet(`target:locked:${room}`, `目标建造：${shelterUpgradeLabels[room] ?? room}${wait}，队列停在这一项等待。`, 60 * 60000);
         return true;
       }
       const trainStat = room === 'training' ? shelterTargetNormalizeTrainStat(item.trainStat) : null;

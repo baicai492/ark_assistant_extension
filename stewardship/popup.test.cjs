@@ -128,10 +128,13 @@ test('托管设置保存升级挖层造服装选项，重开后恢复并按相�
   assert.equal(reopened.page.selected[17], true);
   assert.equal(reopened.elements.get('upgrade-enabled').disabled, true);
   const order = reopened.elements.get('upgrade-order').children;
-  assert.equal(order.length, 14);
-  // 垃圾分拣站排在医务室、电台之后，作为最低升级优先级。
-  assert.equal(order.at(-1).dataset.key, 'sorter');
-  assert.equal(order.at(-1).children[0].textContent, '垃圾分拣站');
+  assert.equal(order.length, 27);
+  // 新版进阶建筑排在最后，作为最低升级优先级；基因觉醒舱在队列末尾。
+  assert.equal(order.at(-1).dataset.key, 'awakening_pod');
+  assert.equal(order.at(-1).children[0].textContent, '基因觉醒舱');
+  assert.deepEqual(order.slice(14, 27).map(item => item.dataset.key), ['smelter', 'hydroponics', 'fusion_reactor',
+    'battery_bank', 'cooling_tower', 'air_scrubber', 'drone_bay', 'mod_bench', 'munitions_plant', 'surface_turret',
+    'radar_station', 'freight_hub', 'awakening_pod']);
 });
 
 test('多工坊同时制作默认关闭，勾选自动造服装后可开并随启动参数传递', async () => {

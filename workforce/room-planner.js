@@ -1,10 +1,11 @@
 // 默认排序同时供面板控件和整理规划使用，训练室按训练属性分别排序。
 function shelterRoomOrder() {
-  const names = { power: '发电站', diner: '餐厅', water: '净水站', medbay: '医务室', workshop: '工坊', scrap: '废料回收站', sorter: '垃圾分拣站', training: '训练室', radio: '电台', armory: '武器工坊', tailor: '服装工坊', quarters: '宿舍', storage: '仓库' };
+  const names = { power: '发电站', diner: '餐厅', water: '净水站', medbay: '医务室', workshop: '工坊', scrap: '废料回收站', sorter: '垃圾分拣站', training: '训练室', radio: '电台', armory: '武器工坊', tailor: '服装工坊', quarters: '宿舍', storage: '仓库', smelter: '冶炼炉', hydroponics: '水培温室', fusion_reactor: '核聚变堆', battery_bank: '蓄电阵列', cooling_tower: '地热冷却塔', air_scrubber: '空气净化穹顶', drone_bay: '无人机港', mod_bench: '装备改装台', munitions_plant: '弹药与军械厂', surface_turret: '地表哨塔', radar_station: '深空雷达站', freight_hub: '跨界货运站', awakening_pod: '基因觉醒舱' };
   const stats = { str: '力量', per: '感知', end: '耐力', cha: '魅力', int: '智力', agi: '敏捷', lck: '幸运' };
   return Object.entries(names).flatMap(([type, name]) => type === 'training'
     ? Object.entries(stats).map(([stat, label]) => ({ key: `training:${stat}`, name: `${name}（${label}）`, weight: 10 }))
-    : [{ key: `${type}:`, name, weight: type === 'storage' ? -100 : type === 'quarters' ? -20 : ['power', 'diner', 'water', 'medbay', 'workshop', 'scrap', 'sorter'].includes(type) ? 100 : 10 }]);
+    : [{ key: `${type}:`, name, weight: type === 'storage' ? -100 : type === 'quarters' ? -20 :
+      ['power', 'diner', 'water', 'medbay', 'workshop', 'scrap', 'sorter', 'smelter', 'hydroponics', 'fusion_reactor'].includes(type) ? 100 : 10 }]);
 }
 
 // 夜间大门掠夺者事件在游戏内冻结，不能阻塞房间整理。
@@ -17,7 +18,7 @@ function shelterRoomIncidentBlocks(room, serverTime) {
 
 // 纯规划：先得到全部移动步骤，不在计算过程中调用游戏接口。
 function shelterRoomModel(view, order = shelterRoomOrder().map(item => item.key)) {
-  const names = { power: '发电站', diner: '餐厅', water: '净水站', medbay: '医务室', workshop: '工坊', scrap: '废料回收站', sorter: '垃圾分拣站', training: '训练室', radio: '电台', armory: '武器工坊', tailor: '服装工坊', quarters: '宿舍', storage: '仓库' };
+  const names = { power: '发电站', diner: '餐厅', water: '净水站', medbay: '医务室', workshop: '工坊', scrap: '废料回收站', sorter: '垃圾分拣站', training: '训练室', radio: '电台', armory: '武器工坊', tailor: '服装工坊', quarters: '宿舍', storage: '仓库', smelter: '冶炼炉', hydroponics: '水培温室', fusion_reactor: '核聚变堆', battery_bank: '蓄电阵列', cooling_tower: '地热冷却塔', air_scrubber: '空气净化穹顶', drone_bay: '无人机港', mod_bench: '装备改装台', munitions_plant: '弹药与军械厂', surface_turret: '地表哨塔', radar_station: '深空雷达站', freight_hub: '跨界货运站', awakening_pod: '基因觉醒舱' };
   const types = Object.keys(names);
   const stats = ['str', 'per', 'end', 'cha', 'int', 'agi', 'lck'];
   const { state, serverTime } = view;

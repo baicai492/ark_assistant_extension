@@ -79,19 +79,43 @@ function shelterRoomOccupancy(view, roomId, assignments = [], exceptId = null) {
   return ids.size;
 }
 
+// 游戏房间的基础产量与岗位属性；进阶建筑与站点「房间定义」一致。
+// 前面已经用 var 声明过，这里只赋值；同一作用域再写 var 会保留旧对象。
+workforceTypes = {
+  power: { name: '发电站', stat: 'str', resource: 'power', base: 12, batch: 30 },
+  diner: { name: '餐厅', stat: 'agi', resource: 'food', base: 8, batch: 25 },
+  water: { name: '净水站', stat: 'per', resource: 'water', base: 8, batch: 25 },
+  scrap: { name: '废料回收站', stat: 'end', resource: 'scrap', base: 8, batch: 30 },
+  medbay: { name: '医务室', stat: 'int', resource: 'stimpak', base: 0.5, batch: 2 },
+  workshop: { name: '零件工坊', stat: 'int', resource: 'parts', base: 0.6, batch: 3 },
+  sorter: { name: '垃圾分拣站', stat: 'lck', base: 8, batch: 30 },
+  // 武器工坊和服装工坊没有持续产出，居民只负责制作装备。
+  armory: { name: '武器工坊' },
+  tailor: { name: '服装工坊' },
+  radio: { name: '电台', stat: 'cha' },
+  training: { name: '训练室' },
+  smelter: { name: '冶炼炉', stat: 'str', resource: 'parts', base: 1, batch: 4 },
+  hydroponics: { name: '水培温室', stat: 'per', resource: 'food', base: 10, batch: 30 },
+  fusion_reactor: { name: '核聚变堆', stat: 'int', resource: 'power', base: 28, batch: 60 },
+  freight_hub: { name: '跨界货运站', stat: 'cha' },
+  air_scrubber: { name: '空气净化穹顶', stat: 'int' },
+  radar_station: { name: '深空雷达站', stat: 'per' },
+  cooling_tower: { name: '地热冷却塔', stat: 'end' },
+  munitions_plant: { name: '弹药与军械厂', stat: 'str' },
+  mod_bench: { name: '装备改装台', stat: 'int' },
+  drone_bay: { name: '无人机港', stat: 'agi' },
+  surface_turret: { name: '地表哨塔', stat: 'str' },
+  awakening_pod: { name: '基因觉醒舱', stat: 'int' }
+};
+// 与游戏一致：电池、核聚变堆、电梯和大门不耗电；有批量产物的房间每格每级 1 电，
+// 其余已建房间（宿舍、仓库、训练室、进阶功能房等）每格每级 0.5 电。
+var workforceNoPowerRooms = ['door', 'elevator', 'power', 'battery_bank', 'fusion_reactor'];
+// 宿舍、仓库和大门不排生产人手，但仍是合法房间类型；其余类型都来自 workforceTypes。
+var workforceFixedRooms = ['elevator', 'door', 'quarters', 'storage'];
+
 function workforceModel(view, options = {}) {
   options = workforceOptions(options);
-  const types = {
-    power: { name: '发电站', stat: 'str', resource: 'power', base: 12 },
-    diner: { name: '餐厅', stat: 'agi', resource: 'food', base: 8 },
-    water: { name: '净水站', stat: 'per', resource: 'water', base: 8 },
-    scrap: { name: '废料回收站', stat: 'end', resource: 'scrap', base: 8 },
-    medbay: { name: '医务室', stat: 'int', resource: 'stimpak', base: 0.5 },
-    workshop: { name: '零件工坊', stat: 'int', resource: 'parts', base: 0.6 },
-    sorter: { name: '垃圾分拣站', stat: 'lck', base: 8 },
-    radio: { name: '电台', stat: 'cha' },
-    training: { name: '训练室' }
-  };
+  const types = workforceTypes;
   const keys = ['str', 'per', 'end', 'cha', 'int', 'agi', 'lck'];
   const state = view?.state;
   const now = view?.serverTime;
@@ -99,11 +123,17 @@ function workforceModel(view, options = {}) {
       !Array.isArray(state.items) || !state.legacy?.perks || !Number.isFinite(now) ||
       (view.env != null && !Array.isArray(view.env.events))) throw new Error('游戏数据不完整，无法计算产出');
   const roomIds = new Set(), residentIds = new Set();
+  // 对象字面量直接读键会把 constructor、__proto__ 等原型属性也当成房间类型；
+  // 也不用 Object.hasOwn：注入环境可能与测试或游戏页面的 Object 构造函数不是同一个。
+  // 对象字面量直接读键会把 constructor、__proto__ 等原型属性也当成房间类型；
+  // 也不依赖当前上下文的 Object.hasOwn，避免注入环境与测试页面的内建对象不一致。
+  const fixed = room => workforceFixedRooms.includes(room.type) ||
+    (typeof room.type === 'string' && Object.getOwnPropertyNames(workforceTypes).includes(room.type));
   for (const room of state.rooms) {
     if (!['id', 'level', 'width', 'floor', 'col', 'builtAt'].every(key => Number.isFinite(room[key])) ||
         !Number.isInteger(room.id) || roomIds.has(room.id) || ![1, 2, 3, 4, 5, 6].includes(room.width) ||
-        !['door', 'elevator', 'power', 'diner', 'water', 'scrap', 'sorter', 'quarters', 'storage', 'medbay', 'training', 'workshop', 'armory', 'tailor', 'radio'].includes(room.type) ||
-        ![1, 2, 3].includes(room.level) || (room.type === 'training' && !keys.includes(room.trainStat))) throw new Error('房间数据已变化，无法计算产出');
+        !fixed(room) || (room.type !== 'elevator' && ![1, 2, 3].includes(room.level)) ||
+        (room.type === 'training' && !keys.includes(room.trainStat))) throw new Error('房间数据已变化，无法计算产出');
     roomIds.add(room.id);
   }
   for (const resident of state.residents) {
@@ -140,7 +170,7 @@ function workforceModel(view, options = {}) {
       resident.locked ? '居民已锁定' : resident.giftOffer ? '居民正在赠送' :
       borrowedIds.has(resident.id) ? coordination.quests.has(resident.id) ? '本周任务小队' : '临时配对或救援，保留归岗记录' :
       workforceIncidentBlocksAutomation(room, view) ? '所在房间正在处理事件' : room?.type === 'door' && guardRequired ? '大门守卫' :
-      ['armory', 'tailor'].includes(room?.type) && room.craft ? '正在制作装备的工坊居民' :
+      (['armory', 'tailor'].includes(room?.type) && room.craft) ? '正在制作装备的工坊居民' :
       room?.type === 'training' && !options.reassignTraining ? '保留原训练安排' :
       room?.type === 'quarters' && !(resident.familyCooldownUntil > now) ? '宿舍居民（未处于家庭冷却）' : '';
     if (reason) excluded.push({ id: resident.id, name: resident.name, reason });
@@ -176,8 +206,8 @@ function workforceModel(view, options = {}) {
   const population = state.residents.reduce((sum, resident) => sum + (atHome(resident) ? resident.adultAt <= now ? 1 : 0.5 : 0), 0);
   const demand = {
     power: state.rooms.filter(room => room.builtAt <= now).reduce((sum, room) => sum +
-      (['door', 'elevator', 'power'].includes(room.type) ? 0 :
-        (types[room.type]?.base ? 1 : 0.5) * room.width * room.level), 0),
+      (workforceNoPowerRooms.includes(room.type) ? 0 : workforceTypes[room.type]?.batch > 0 ? 1 : 0.5) *
+      room.width * room.level, 0),
     food: population, water: population, scrap: 0, parts: 0, stimpak: 0
   };
   const events = view.env?.events ?? [];
@@ -307,9 +337,10 @@ function workforceModel(view, options = {}) {
         chosen++;
       }
       totals[types[room.type].resource] += sum;
+      // 零件工坊每 6 废料、冶炼炉每 4 废料产出 1 零件，提示持续生产时的废料收支。
+      if (room.type === 'workshop') totals.scrap -= sum * 6;
+      else if (room.type === 'smelter') totals.scrap -= sum * 4;
     }
-    // 零件工坊每产出 1 零件消耗 6 废料，提示持续生产时的废料收支。
-    totals.scrap -= totals.parts * 6;
     return Object.fromEntries(Object.keys(totals).map(resource => [resource, totals[resource] - demand[resource]]));
   }
   function net(assignments) { return netAt(assignments, 'current'); }
@@ -479,7 +510,9 @@ function* planWorkforceProductionSteps(view, model) {
       if (definition.resource) {
         const rate = model.rate(worker, room);
         vector[resources.indexOf(definition.resource)] = rate;
+        // 与游戏一致：零件工坊 6 废料换 1 零件，冶炼炉 4 废料换 1 零件。
         if (room.type === 'workshop') vector[3] = -6 * rate;
+        if (room.type === 'smelter') vector[3] = -4 * rate;
         efficiency = rate / definition.base;
       } else if (room.type === 'sorter') {
         // 只按待分拣物的产速比较，随机出货不作为可保障的资源收入。
@@ -652,7 +685,7 @@ function* planWorkforceProductionSteps(view, model) {
   targets.forEach((room, index) => {
     const resource = room.type === 'sorter' ? 'sorting' : types[room.type].resource;
     destinationResource[index] = resource ? resources.indexOf(resource) : -1;
-    destinationScrap[index] = room.type === 'workshop' ? -6 : 0;
+    destinationScrap[index] = room.type === 'workshop' ? -6 : room.type === 'smelter' ? -4 : 0;
   });
   // 每个 (居民, 目的地) 的当前产量、两种电台状态下的长期产量和目标心情都只算一次。
   const slotCur = new Float64Array(workers.length * slots);
@@ -751,7 +784,7 @@ function* planWorkforceProductionSteps(view, model) {
       if (!resource) continue;
       const destinationResourceIndex = resources.indexOf(resource);
       const unit = model.rate(resident, room, 100);
-      const scrap = room.type === 'workshop' ? -6 : 0;
+      const scrap = room.type === 'workshop' ? -6 : room.type === 'smelter' ? -4 : 0;
       const rates = [unit * model.moodFactor(moods[0]), unit * model.moodFactor(moods[1])];
       for (const series of [0, 1]) {
         const offset = resourceCount * (1 + series);
