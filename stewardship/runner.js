@@ -1985,7 +1985,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     let sawBlocked = false;
     for (let floor = Number(view.state.depth); floor >= 1; floor--) {
       const plan = shelterLayoutPlan(view, floor);
-      if (!['split', 'clear', 'demolish'].includes(plan.action)) continue;
+      if (!['split', 'clear'].includes(plan.action)) continue;
       const info = shelterLayoutFloorInfo(view, floor);
       if (!info || info.scrapWidth !== 6) continue;
       const reason = shelterLayoutStartReason(view, floor);
@@ -1996,7 +1996,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
       }
       task.layoutFloor = floor;
       await saveLayoutFloor(floor);
-      log(`布局改造：从第 ${floor} 层开始，把 6 格废料回收站改成 3 格废料，并用别处闲置的冷却塔补右侧；先调走右侧居民、拆成单格，再拆掉右侧 3 格、把左侧 3 格恢复成整间，最后搬塔进右侧空位。`);
+      log(`布局改造：从第 ${floor} 层开始，把 6 格废料回收站改成 3 格废料，并用别处闲置的冷却塔补右侧；先调走右侧居民、拆成单格，再把右侧 3 格移到别的楼层、把左侧 3 格恢复成整间，最后搬塔进右侧空位。`);
       return true;
     }
     if (sawBlocked) return true;
@@ -2052,8 +2052,8 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
         await saveLayoutFloor(null);
         return true;
       }
-      // 拆分、拆除占施工位；搬冷却塔不占。满位时等空出一个再继续，不清空正在改造的楼层。
-      if (plan.action === 'split' || plan.action === 'demolish') {
+      // 拆分占施工位；搬冷却塔不占。满位时等空出一个再继续，不清空正在改造的楼层。
+      if (plan.action === 'split') {
         if (slotsFull()) { slotsWait(); return true; }
       }
       if (plan.action === 'split') {
@@ -2096,15 +2096,9 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
         await applyIdleTowerStep(plan, floor);
         return true;
       }
-      if (plan.action === 'demolish') {
-        const room = plan.room;
-        const refund = { scrap: Math.floor(Math.max(30, Math.round(120 * room.width * room.level)) / 2),
-          parts: Math.floor(Math.max(1, Math.round(3 * room.width * room.level)) / 2) };
-        if (!await act({ type: 'demolish', roomId: room.id }, 'layout')) {
-          logQuiet('layout:demolish-blocked', `布局改造：第 ${floor} 层最右侧 ${label(room)}暂时不能拆，下一轮再试。`, 10 * 60000);
-          return true;
-        }
-        log(`布局改造：第 ${floor} 层拆掉最右侧 ${label(room)}，退还一半投入（约 ${refund.scrap} 废料、${refund.parts} 零件）。`);
+      if (plan.action === 'blocked') {
+        // 只允许移动、绝不拆除：没有楼层放得下时等待，等有空位（例如挖开新层）再继续搬。
+        logQuiet(`layout:blocked:${floor}`, `布局改造：第 ${floor} 层最右侧 ${label(plan.room)}没有楼层放得下，等待空位后再搬（不拆除）。`, 30 * 60000);
         return true;
       }
       if (plan.action === 'merge') {
@@ -2114,10 +2108,6 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
           return true;
         }
         log(`布局改造：第 ${floor} 层恢复 ${label(plan.room)}的自动合并，让分离的废料格并回整间。`);
-        return true;
-      }
-      if (plan.action === 'full') {
-        logQuiet(`layout:full:${floor}`, `布局改造：第 ${floor} 层继续拆除会让废料上限降到 ${plan.cap}，请先消耗废料再拆。`, 30 * 60000);
         return true;
       }
       if (plan.action === 'staff') {

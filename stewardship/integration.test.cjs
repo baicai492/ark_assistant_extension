@@ -1922,7 +1922,7 @@ test('布局改造：6 格废料层拆成 3 格废料，并从别处搬闲置冷
   assert.match(logs, /布局改造：第 1 层改造完成/);
   assert.equal(result.task.layoutFloor, null, '改造完成后清除断点');
   assert.ok(result.actions.some(action => action.type === 'split_room' && action.roomId === 2), '先把 6 格拆成单格');
-  // 下面已有电梯空层：右侧 3 格整间移到空层末尾，不再拆掉（拆房只退一半投入并降低废料上限）。
+  // 下面已有电梯空层：右侧 3 格整间移到空层末尾，不再拆掉。
 
   assert.equal(result.actions.filter(action => action.type === 'move_room').length, 4, '3 格废料搬到空层 + 1 间闲置冷却塔搬回来');
   assert.ok(result.actions.some(action => action.type === 'move_room' && action.roomId === 5 && action.floor === 1),
@@ -2057,9 +2057,9 @@ test('布局改造：并排的同级空冷却塔会恢复自动合并，值班�
   await result.stop();
 });
 
-test('布局改造：闲置冷却塔比右侧空位宽时先拆成单格，再搬 3 格并值班', async () => {
-  // 第 2 层一间 6 格闲置塔；目标层右侧只有 3 格，整间搬不进来，要先拆成单格。
-  // 第 2 层放满了塔，右侧 3 格废料无处可移，只能拆掉（库存低于拆后上限）。
+test('布局改造：没有楼层放得下右侧废料时只等待不拆除，绝不发 demolish', async () => {
+  // 第 2 层被 6 格闲置塔占满：右侧废料格无处可移。新策略要求只允许移动、不许拆除，
+  // 所以必须等待空位，不能 demolish；拆成单格/拆分闲置塔可以继续，但房间一个都不能少。
   const state = view([person(1, { roomId: 2 }), person(2, { roomId: 2 }), person(3, { roomId: 2 }), person(10)],
     [room(1, 'elevator', { floor: 1, col: 1 }), room(2, 'scrap', { floor: 1, col: 2, width: 6, level: 2 }),
       room(3, 'elevator', { floor: 2, col: 1 }), room(4, 'cooling_tower', { floor: 2, col: 2, width: 6 })],
@@ -2067,21 +2067,14 @@ test('布局改造：闲置冷却塔比右侧空位宽时先拆成单格，再�
   const result = await run(state, { layout: true });
   for (let round = 0; round < 20; round++) await result.tick(3600000);
   const logs = result.task.logs.join('\n');
-  assert.equal(result.task.layoutFloor, null, logs);
-  // 先拆 6 格废料，再拆 6 格闲置塔；不新建、不拆废料房（只拆右侧 3 格）。
-  assert.ok(result.actions.some(action => action.type === 'split_room' && action.roomId === 2), '先拆 6 格废料');
-  assert.ok(result.actions.some(action => action.type === 'split_room' && action.roomId === 4), '再拆过宽的闲置塔');
-  assert.equal(result.actions.filter(action => action.type === 'build').length, 0, '只搬不建');
-  assert.equal(result.actions.filter(action => action.type === 'demolish').length, 3, '右侧 3 格无处可移时拆掉');
-  assert.equal(result.actions.filter(action => action.type === 'move_room').length, 3, '搬 3 格单格塔到右侧');
-  const rooms = result.server.state.rooms.filter(item => item.type !== 'elevator' && item.floor === 1).sort((a, b) => a.col - b.col);
-  assert.deepEqual(rooms.map(item => [item.type, item.col, item.width]), [['scrap', 2, 3], ['cooling_tower', 5, 3]], logs);
-  const tower = rooms[1];
-  assert.ok(result.server.state.residents.some(resident => resident.roomId === tower.id), '冷却塔有居民值班');
-  assert.match(logs, /第 2 层 6 格闲置冷却塔（房间 4）比右侧空位宽，先拆成单格/, logs);
-  assert.match(logs, /布局改造：第 1 层改造完成/, logs);
-  // 源楼层剩下 3 个单格塔（独立、不自动合并），塔房间号保留 5/6/7 之类的新单格。
-  const left = result.server.state.rooms.filter(item => item.floor === 2 && item.type === 'cooling_tower');
-  assert.equal(left.reduce((sum, item) => sum + item.width, 0), 3, '6 格拆开后搬走 3 格，剩余 3 格');
+  assert.equal(result.actions.filter(action => action.type === 'demolish').length, 0, '绝不拆除建筑');
+  assert.equal(result.actions.filter(action => action.type === 'build').length, 0, '不新建冷却塔');
+  assert.ok(result.actions.some(action => action.type === 'split_room' && action.roomId === 2), '仍会拆 6 格废料为单格');
+  // 没有任何房间被删掉：总格数不减少（拆成单格只改宽度归属）。
+  const total = result.server.state.rooms.filter(item => item.type !== 'elevator')
+    .reduce((sum, item) => sum + item.width, 0);
+  assert.equal(total, 12, '废料 6 格 + 冷却塔 6 格都还在');
+  assert.match(logs, /没有楼层放得下/, logs);
+  assert.equal(result.task.layoutFloor, 1, '停在改造断点等待空位');
   await result.stop();
 });

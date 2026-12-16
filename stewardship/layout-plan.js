@@ -2,7 +2,7 @@
 // 冷却塔只搬不建：从别处闲置（塔和同层岗位都没人）的楼层搬塔过来，
 // 整间比空位宽时先拆成单格再搬需要的格数；搬不满时右侧留空，不为凑塔消耗废料和施工位。
 // 只做校验和规划，不直接发出游戏操作。
-// 改造顺序：先把合并的 6 格拆成单格，调走右侧 3 格里的居民，再拆掉或移走右侧 3 格，
+// 改造顺序：先把合并的 6 格拆成单格，调走右侧 3 格里的居民，再把右侧 3 格整格移到别的楼层，
 // 恢复左侧 3 格的自动合并（合并成一个 3 格废料房），最后把闲置冷却塔搬进右侧并安排值班。
 var shelterLayoutScrapType = 'scrap';
 var shelterLayoutTowerType = 'cooling_tower';
@@ -13,7 +13,7 @@ function shelterLayoutLevelFactor(level) {
 }
 
 // 与游戏 eh() 一致：废料存储上限 = (1500 + 1200×仓库格数×等级 + 600×Σ废料房格数×C(等级)) ×(1+5%×仓储传承)。
-// excludeRoomIds 用于预览拆除后的上限。
+// excludeRoomIds 用于预览排除某些房格后的上限。
 function shelterLayoutScrapCapacity(state, now, options = {}) {
   const excluded = options.excludeRoomIds ?? new Set();
   const rooms = Array.isArray(state?.rooms) ? state.rooms.filter(room =>
@@ -213,11 +213,12 @@ function shelterLayoutMoveTarget(view, floor, targetFloor, col) {
 }
 
 // 判断一层下一步该做什么。返回 action：
-// split 拆成单格；clear 调走右侧居民；demolish 拆最右边一格（清理有居民或不能移动的格子）；
+// split 拆成单格；clear 调走右侧居民；
 // move 把最右侧废料单格移到别的楼层（不拆废料建筑）；merge 恢复自动合并（游戏 auto_merge），
 // 让分离的废料单格并回整间；move-tower 从别处搬闲置冷却塔进来；split-tower 把过宽的闲置塔拆成单格；
 // staff 安排值班；
 // done 已完成（partial 表示闲置塔不够、右侧留空）；wait 暂时等待；
+// blocked 没有可放下的楼层，等有空位再搬（绝不拆除建筑）；
 // abort 楼层已不符合改造形态。
 function shelterLayoutPlan(view, floor) {
   const info = shelterLayoutFloorInfo(view, floor);
@@ -236,7 +237,7 @@ function shelterLayoutPlan(view, floor) {
     const spareRooms = scrapRooms.filter(room => room.id !== rightmost.id && Number(room.col) < 5);
     // 从右侧到左侧依次尝试移到别的楼层；同一层优先，其次按楼层从下到上。
     // 优先移到也有废料回收站、只放得下一格的楼层，方便以后并成一间；
-    // 其次任意已挖开、放得下的楼层；都没有时才退回拆掉（会退还一半投入并降低废料上限）。
+    // 其次任意已挖开、放得下的楼层；都没有时只等待，绝不拆除建筑。
     const targets = [];
     for (let targetFloor = 1; targetFloor <= Math.floor(Number(view.state.depth)); targetFloor++) {
       if (targetFloor !== floor) targets.push(targetFloor);
@@ -251,11 +252,8 @@ function shelterLayoutPlan(view, floor) {
     if (occupants.length) return { action: 'clear', residents: occupants, rooms: spareRooms, moves };
     // 还有别的楼层能放：直接移走，不拆掉原来的废料房，拆房会损失一半投入并降低废料上限。
     if (move) return { action: 'move', room: rightmost, floor: move.floor, col: move.col };
-    // 没有可移动的楼层时，整层保留 3 格废料的上限约束：继续拆除会让上限下降，
-    // 库存超过拆除后的上限时先等待消耗，避免溢出浪费。
-    const cap = shelterLayoutScrapCapacity(view.state, view.serverTime, { excludeRoomIds: new Set([rightmost.id]) });
-    if ((Number(view.state?.resources?.scrap) || 0) > cap) return { action: 'full', cap, reason: '废料已超过拆除后的存储上限' };
-    return { action: 'demolish', room: rightmost, moves };
+    // 没有任何楼层放得下：只等待，绝不拆除建筑。等有空位（挖开新层等）再继续搬。
+    return { action: 'blocked', room: rightmost, reason: '没有楼层放得下，等有空位再搬' };
   }
   // 只剩 3 格废料时，先把分离的单格恢复自动合并、并回一间 3 格废料房，
   // 再把别处闲置的冷却塔搬进右侧空位；只搬不建，整间塔比空位宽时先拆成单格。
@@ -290,8 +288,8 @@ function shelterLayoutPlan(view, floor) {
 // 改造只搬不建，别处凑不齐需要的闲置冷却塔时不动这一层。
 function shelterLayoutStartReason(view, floor) {
   const plan = shelterLayoutPlan(view, floor);
-  // 右侧居民调走（clear）、拆成单格（split）、拆除右侧单格（demolish）都是改造起点的合法动作。
-  if (!['split', 'clear', 'demolish'].includes(plan.action)) return '';
+  // 右侧居民调走（clear）、拆成单格（split）都是改造起点的合法动作。
+  if (!['split', 'clear'].includes(plan.action)) return '';
   const info = shelterLayoutFloorInfo(view, floor);
   const need = 3 - (Number(info?.towerWidth) || 0);
   if (!shelterLayoutIdleTowerStep(view, floor, need, { preview: true })) {

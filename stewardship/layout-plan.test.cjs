@@ -46,10 +46,10 @@ test('整层 6 格废料先拆成单格，移走右侧 3 格、恢复合并后�
   const plan = context.shelterLayoutPlan(split, 1);
   assert.equal(plan.action, 'clear');
   assert.deepEqual(plan.residents.map(item => item.id), [10, 11]);
-  // 最右一格调空后移走最右一格；没有别的楼层能放时才退回拆掉。
+  // 最右一格调空后移走最右一格；没有别的楼层能放时只等待，绝不拆除。
   split.state.residents = [];
   const cannotMove = context.shelterLayoutPlan(split, 1);
-  assert.equal(cannotMove.action, 'demolish');
+  assert.equal(cannotMove.action, 'blocked');
   assert.equal(cannotMove.room.id, 105);
   // 下面还有已接入通道的空层：不拆废料房，直接移到那层末尾，拆房会损失投入并降低上限。
   split.state.depth = 2;
@@ -108,15 +108,16 @@ test('左侧 2 格已恢复合并、右侧分离单格待并回时，拆右侧�
   // vm 与测试所在的 realm 不同，数组先转成本 realm 的普通数组再比较。
   assert.deepEqual([...clear.rooms].map(item => item.id), [100, 102]);
   view.state.residents = [];
-  // 拆掉右侧单格后还剩 3 格废料，上限 3 格；库存超过时先等待消耗。
+  // 没有楼层能放下最右侧单格时只等待，无论废料库存多少都不拆除，也不改写房间。
   view.state.resources.scrap = 5000;
-  const full = context.shelterLayoutPlan(view, 1);
-  assert.equal(full.action, 'full');
-  assert.equal(full.cap, 1500 + 600 * 3);
+  const blockedFull = context.shelterLayoutPlan(view, 1);
+  assert.equal(blockedFull.action, 'blocked');
+  assert.equal(blockedFull.room.id, 103);
   view.state.resources.scrap = 2000;
-  const demolish = context.shelterLayoutPlan(view, 1);
-  assert.equal(demolish.action, 'demolish');
-  assert.equal(demolish.room.id, 103);
+  const blocked = context.shelterLayoutPlan(view, 1);
+  assert.equal(blocked.action, 'blocked');
+  assert.equal(blocked.room.id, 103);
+  assert.equal(view.state.rooms.length, 4);
   // 拆到 3 格后，最后一格恢复自动合并并回左侧 2 格。
   view.state.rooms = [room(1, 'elevator', { col: 1 }), room(100, 'scrap', { col: 2, width: 2 }),
     room(102, 'scrap', { col: 4, separate: true })];
@@ -125,7 +126,7 @@ test('左侧 2 格已恢复合并、右侧分离单格待并回时，拆右侧�
   assert.equal(merge.room.id, 102);
 });
 
-test('没有别的楼层能放时退回拆房；有废料楼层时优先移到那里；合并房和目标层在忙时不移', () => {
+test('没有别的楼层能放时只等待不拆除；有废料楼层时优先移到那里；合并房和目标层在忙时不移', () => {
   const split = floorView();
   split.state.depth = 3;
   // 最右侧仍是合并房 100：先拆成单格，不能整间移动。
