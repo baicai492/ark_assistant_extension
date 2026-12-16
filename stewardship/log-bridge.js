@@ -30,6 +30,12 @@
       }
       return;
     }
+    // 布局改造断点：同样在注入环境拿不到 storage API 时保存，重启托管后从断点继续。
+    if (data.type === 'layout-floor') {
+      if (Number.isInteger(data.floor)) chrome.storage.local.set({ shelterLayoutFloor: data.floor }).catch(() => {});
+      else chrome.storage.local.remove('shelterLayoutFloor').catch(() => {});
+      return;
+    }
     if (data.type !== 'log' || typeof data.line !== 'string') return;
     pending.push(data.line);
     if (!timer) timer = setTimeout(flush, 400);

@@ -113,6 +113,49 @@ var workforceNoPowerRooms = ['door', 'elevator', 'power', 'battery_bank', 'fusio
 // 宿舍、仓库和大门不排生产人手，但仍是合法房间类型；其余类型都来自 workforceTypes。
 var workforceFixedRooms = ['elevator', 'door', 'quarters', 'storage'];
 
+// 与游戏 eh() 一致：资源仓库上限。仓库格、产出格按等级系数计入，
+// 蓄电阵列加电力上限、水培温室加食物/净水上限，仓储传承每级 +5%。
+// 只统计已建成的房间；休眠的蓄电阵列和水培温室不计。
+var workforceStorageFactors = { scrap: 1500, parts: 100, stimpak: 10 };
+var workforceStoragePerCell = { scrap: 1200, parts: 60, stimpak: 5 };
+var workforceStoragePerProduction = { scrap: 600, parts: 40, stimpak: 5 };
+function workforceStorageCapacity(view, key) {
+  const state = view?.state;
+  const now = view?.serverTime;
+  if (!state || !Array.isArray(state.rooms) || !Number.isFinite(now)) return null;
+  const rooms = state.rooms.filter(room => Number(room.builtAt) <= now);
+  const cells = type => rooms.filter(room => room.type === type && !room.sleeping)
+    .reduce((sum, room) => sum + Number(room.width) * Number(room.level), 0);
+  const storage = rooms.filter(room => room.type === 'storage')
+    .reduce((sum, room) => sum + Number(room.width) * Number(room.level), 0);
+  const base = workforceStorageFactors[key] ?? 600;
+  const perCell = workforceStoragePerCell[key] ?? 400;
+  const perProduction = workforceStoragePerProduction[key] ?? 250;
+  const factor = level => [0, 1, 1.5, 2.1][Number(level)] ?? 0;
+  const producing = rooms.filter(room => workforceTypes[room.type]?.resource === key)
+    .reduce((sum, room) => sum + Number(room.width) * factor(room.level), 0);
+  const battery = key === 'power' ? 800 * cells('battery_bank') : 0;
+  const greenhouse = key === 'food' || key === 'water' ? 300 * cells('hydroponics') : 0;
+  const perk = Number(state.legacy?.perks?.storage) || 0;
+  return Math.floor((base + perCell * storage + perProduction * producing + battery + greenhouse) * (1 + 0.05 * perk));
+}
+
+// 库存是否已经偏低：与游戏资源栏一致，低于上限 10% 时标红，也视为需要补人的真实缺口。
+// 库存数据缺失时返回 true，保持原来“产出为负就补人”的行为。
+function workforceResourceLow(view, key) {
+  const capacity = workforceStorageCapacity(view, key);
+  const stock = workforceResourceAmount(view?.state, key);
+  if (capacity === null || !Number.isFinite(stock)) return true;
+  return stock < capacity * 0.1;
+}
+
+// 需要优先补人的资源：产出为负，且库存偏低（或库存数据缺失）。
+// 库存充足时即使产出略低于消耗，也不忙着从废料回收站抽人，等库存降到低位再补。
+function workforceDeficits(view, net) {
+  return ['power', 'food', 'water'].filter(key => net[key] < 0 && workforceResourceLow(view, key))
+    .sort((left, right) => net[left] - net[right]);
+}
+
 function workforceModel(view, options = {}) {
   options = workforceOptions(options);
   const types = workforceTypes;
@@ -1023,7 +1066,7 @@ function planRoomUpgrade(view, excludedIds = new Set()) {
   return assignments;
 }
 
-// 资源补缺：电力、食物、净水出现负收益时，从废料回收站、零件工坊、医务室、电台等
+// 资源补缺：电力、食物、净水出现真实缺口（产出为负且库存偏低）时，从废料回收站、零件工坊、医务室、电台等
 // 非缺口岗位调出居民补进缺口房间的空位。训练室居民不参与，避免中断训练；
 // 原岗位的资源调出后不能转负。一次最多规划 12 步，由托管逐条执行。
 function planResourceBalance(view, excludedIds = new Set()) {
@@ -1046,7 +1089,7 @@ function planResourceBalance(view, excludedIds = new Set()) {
   excludedIds = new Set([...excludedIds, ...shelterCoordination(view).protectedIds]);
   for (let step = 0; step < 12; step++) {
     const net = model.net(assignments);
-    const deficits = deficitsKeys.filter(key => net[key] < 0).sort((left, right) => net[left] - net[right]);
+    const deficits = workforceDeficits(view, model.net(assignments));
     if (!deficits.length) break;
     let best = null;
     // 逐项比较：缺口大的资源优先，同一资源优先等级高的工作地点，再比较产出增益。

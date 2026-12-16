@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const { randomUUID } = require('node:crypto');
 const { test } = require('node:test');
 const root = path.resolve(__dirname, '..');
-const scripts = ['stewardship/upgrade-plan.js', 'stewardship/target-plan.js', 'workforce/planner.js', 'workforce/gear.js', 'stewardship/god-plan.js', 'stewardship/runner.js'];
+const scripts = ['stewardship/upgrade-plan.js', 'stewardship/target-plan.js', 'stewardship/layout-plan.js', 'workforce/planner.js', 'workforce/gear.js', 'stewardship/god-plan.js', 'stewardship/runner.js'];
 const source = scripts.map(file => fs.readFileSync(path.join(root, file), 'utf8')).join('\n');
 const keys = ['str', 'per', 'end', 'cha', 'int', 'agi', 'lck'];
 const stats = (value = 5, extra = {}) => Object.assign(Object.fromEntries(keys.map(key => [key, value])), extra);
@@ -35,6 +35,23 @@ const settle = async () => { for (let turn = 0; turn < 80; turn++) await new Pro
 async function run(initial, options = {}, hooks = {}) {
   const server = structuredClone(initial), actions = [], requests = [], timers = new Map();
   let timerId = 0, clock = initial.serverTime, gets = 0;
+  // 与游戏一致：相邻同类同级的非独立房间自动合并，居民房间 id 跟随合并后的房间。
+  // 拆分后新单格的 separate 保持原房间的值：原房间关闭了自动合并，拆出的单格也关闭。
+  const normalizeFloor = floor => {
+    const list = server.state.rooms.filter(item => item.floor === floor).sort((left, right) => left.col - right.col);
+    for (let index = 1; index < list.length; index++) {
+      const room = list[index], previous = list[index - 1];
+      if (room.type !== 'elevator' && previous.type !== 'elevator' && previous.type === room.type && previous.level === room.level &&
+          !previous.separate && !room.separate &&
+          previous.builtAt <= server.serverTime && room.builtAt <= server.serverTime) {
+        previous.width += room.width;
+        for (const resident of server.state.residents) if (resident.roomId === room.id) resident.roomId = previous.id;
+        server.state.rooms.splice(server.state.rooms.indexOf(room), 1);
+        list.splice(index, 1);
+        index--;
+      }
+    }
+  };
   class FakeDate extends Date { static now() { return clock; } }
   const context = load({ Date: FakeDate,
     setTimeout(callback, ms) { const id = ++timerId; timers.set(id, { callback, ms }); return id; },
@@ -43,6 +60,8 @@ async function run(initial, options = {}, hooks = {}) {
     const payload = init.method === 'POST' ? JSON.parse(init.body) : null;
     const action = payload?.action;
     if (action) { actions.push(structuredClone(action)); requests.push(payload); } else gets++;
+    // 读取时模拟游戏把已经建好、相邻同级同类且开启自动合并的房间并起来。
+    if (!action) for (let floor = 1; floor <= Number(server.state.depth || 0); floor++) normalizeFloor(floor);
     const response = await hooks.before?.({ server, action, payload, actions, gets, context });
     if (response) return response;
     if (action) {
@@ -77,8 +96,60 @@ async function run(initial, options = {}, hooks = {}) {
         server.state.resources.parts = (Number(server.state.resources.parts) || 0) - (4 * action.tier + (targeted ? 2 * (action.tier + 1) : 0));
       }
       else if (action.type === 'dig') server.state.digging = { floor: server.state.depth + 1 };
-      else if (action.type === 'build') server.state.rooms.push(room(Math.max(0, ...server.state.rooms.map(item => item.id)) + 1,
-        action.room, { floor: action.floor, col: action.col, trainStat: action.trainStat, builtAt: server.serverTime + 3600000 }));
+      else if (action.type === 'build') {
+        server.state.rooms.push(room(Math.max(0, ...server.state.rooms.map(item => item.id)) + 1,
+          action.room, { floor: action.floor, col: action.col, trainStat: action.trainStat, builtAt: server.serverTime + 3600000 }));
+        normalizeFloor(action.floor);
+      }
+      else if (action.type === 'auto_merge') {
+        const merged = server.state.rooms.find(item => item.id === action.roomId);
+        if (merged) {
+          merged.separate = false;
+          normalizeFloor(merged.floor);
+        }
+      }
+      else if (action.type === 'split_room') {
+        const split = server.state.rooms.find(item => item.id === action.roomId);
+        assert.ok(action.type !== 'split_room' || split && split.width > 1, '不应拆分单格房间');
+        const index = server.state.rooms.indexOf(split);
+        // 与游戏一致：拆分后关闭自动合并，拆出的单格都带 separate。
+        const pieces = Array.from({ length: split.width }, (_, offset) => room(split.id + offset,
+          split.type, { floor: split.floor, col: split.col + offset, level: split.level, separate: true }));
+        server.state.rooms.splice(index, 1, ...pieces);
+        // 游戏把拆分前房间的居民放到子房间中人数最多的那一格；这里人数相同，放到最右一格。
+        for (const resident of server.state.residents) if (resident.roomId === split.id) resident.roomId = split.id + split.width - 1;
+      }
+      else if (action.type === 'demolish') {
+        const index = server.state.rooms.findIndex(item => item.id === action.roomId);
+        server.state.rooms.splice(index, 1);
+      }
+      else if (action.type === 'move_room') {
+        // 与游戏一致：移动整间房间到目标层末尾；自动整理两层通道，人员跟随房间。
+        const moved = server.state.rooms.find(item => item.id === action.roomId);
+        assert.ok(moved, '移动的房间存在');
+        assert.equal(action.beforeRoomId ?? null, null, '只支持移到楼层末尾');
+        const sourceFloor = moved.floor;
+        const used = server.state.rooms.filter(item => item.floor === action.floor && item.type !== 'elevator')
+          .reduce((sum, item) => sum + (item.id === moved.id ? 0 : item.width), moved.width);
+        assert.ok(used <= 6, '目标楼层放得下');
+        assert.equal(server.state.rooms.find(item => item.id === action.roomId).upgradeAt ?? null, null);
+        const lastCol = server.state.rooms.filter(item => item.floor === action.floor)
+          .reduce((max, item) => Math.max(max, item.col + item.width - 1), 1);
+        moved.floor = action.floor;
+        moved.col = lastCol + 1;
+        // 勾选“移动后开启自动合并”时，搬过来的房间也恢复自动合并，与相邻同级同类房间合并。
+        if (action.autoMerge) moved.separate = false;
+        for (const resident of server.state.residents) if (resident.roomId === moved.id) resident.roomId = moved.id;
+        // 与游戏移动后一致：留在该层的房间重新排成连续通道，保留各自的顺序和宽度。
+        for (const floor of [sourceFloor, action.floor]) {
+          let col = 2;
+          for (const item of server.state.rooms.filter(room => room.floor === floor && room.type !== 'elevator').sort((a, b) => a.col - b.col)) {
+            item.col = col;
+            col += item.width;
+          }
+          if (action.autoMerge) normalizeFloor(floor);
+        }
+      }
     }
     await hooks.after?.({ server, action, actions, gets, context });
     return { ok: true, status: 200, redirected: false, json: async () => structuredClone(action ? { view: server } : server) };
@@ -89,7 +160,8 @@ async function run(initial, options = {}, hooks = {}) {
     options.training ?? {}, options.upgrade ?? false, options.dig ?? false, options.upgradeOrder ?? [], options.craft ?? false,
     options.target ?? false, options.targetRoom ?? '', options.targetCount ?? 0, options.targetStat ?? 'str', options.population ?? {},
     options.targetProgress ?? null, options.craftMulti ?? false, options.craftStat ?? '',
-    options.targetQueue ?? []);
+    options.targetQueue ?? [], options.layout ?? false, options.upgradeRoom ?? true);
+  if (options.layoutFloor) context.__fengbaoShelterAuto.layoutFloor = options.layoutFloor;
   await settle();
   const task = context.__fengbaoShelterAuto;
   assert.ok(task, '托管任务已创建');
@@ -286,6 +358,10 @@ test('人口优化保护岗位训练、儿童、外出、家庭、亲本、任�
 test('人口优化先用达标成人补空位，跳过升级施工停电房间及归岗预留名额', async () => {
   for (const blocked of ['none', 'upgrade', 'building', 'power', 'reserved']) {
     const state = populationFixture();
+    // 库存在低位：补人是补真实缺口，不是往富余岗位硬塞。
+    state.state.resources.food = 50;
+    state.state.resources.water = 50;
+    state.state.resources.power = 50;
     const target = room(3, 'power');
     state.state.rooms.push(target);
     if (blocked === 'upgrade') target.upgradeAt = now + 3600000;
@@ -295,7 +371,9 @@ test('人口优化先用达标成人补空位，跳过升级施工停电房间�
       [101, 102].map(residentId => ({ residentId, originalRoomId: 3, status: 'waiting' })) } } : {};
     const result = await run(state, { population: populationOptions, birth: true }, { globals });
     const assignments = result.actions.filter(action => action.type === 'assign' && action.roomId === 3);
-    assert.equal(assignments.length, blocked === 'none' ? 2 : 0, blocked);
+    // 一个达标成人补上电力缺口后产出转正，不再继续往发电站塞人；
+    // 被升级、施工、停电或归岗预留挡住时一个都不补。
+    assert.equal(assignments.length, blocked === 'none' ? 1 : 0, blocked);
     await result.stop();
   }
 });
@@ -475,6 +553,47 @@ test('资源补缺可从电台调人，不抽训练室，不让其他资源转�
   assert.ok(!plan.some(item => item.residentId === 2));
 });
 
+test('资源补缺按库存判断缺口：库存充足时不从废料回收站抽人，偏低时才补', () => {
+  // 餐厅空着有人均 8/时的食物消耗；1000 份库存远高于上限 10%，不算缺口。
+  const state = view([person(1, { roomId: 1 })], [room(1, 'scrap'), room(2, 'diner'), room(3, 'diner')],
+    { resources: { scrap: 0, food: 1000, water: 1000, power: 1000 } });
+  // 建了一间未值班的发电站：只供 1 人时电力产出为负。
+  state.state.rooms.push(room(5, 'power', { floor: 5 }));
+  const context = load();
+  assert.equal(plain(context.planResourceBalance(state)).length, 0);
+  state.state.resources.food = 10;
+  const plan = plain(context.planResourceBalance(state));
+  assert.equal(plan.length, 1);
+  assert.equal(plan[0].residentId, 1);
+  assert.equal(plan[0].roomId, 2);
+});
+
+test('练满居民上岗：电力富余时优先进未满的废料回收站，废料堆满且无缺口时留在门外', () => {
+  const state = view([person(1, { roomId: 2, stats: stats(10) }), person(3, { stats: stats(10) })],
+    [room(2, 'power', { level: 3 }), room(4, 'scrap')],
+    { resources: { power: 1200, scrap: 0, food: 10000, water: 10000 } });
+  const context = load();
+  const plan = plain(context.planShelterGod(state, new Set(), false, true));
+  assert.equal(plan.assignments.length, 1);
+  assert.equal(plan.assignments[0].roomId, 4, '电力已富余，不把人塞回发电站');
+  // 废料堆满后不再补废料回收站，也没有零件、医务室、电台空位，人留在门外。
+  state.state.resources.scrap = 2100;
+  assert.equal(plain(context.planShelterGod(state, new Set(), false, true)).assignments.length, 0);
+});
+
+test('产出为负但库存充足时不塞人、偏低时才补对应资源岗位', () => {
+  const state = view([person(1, { stats: stats(10) })],
+    [room(2, 'power'), room(3, 'diner')],
+    { resources: { power: 1000, food: 5000, water: 5000, scrap: 10000 } });
+  const context = load();
+  // 电力、食物库存都高于上限 10%，空闲居民留在门外，不硬塞进发电站或餐厅。
+  assert.equal(plain(context.planShelterGod(state, new Set(), false, true)).assignments.length, 0);
+  state.state.resources.food = 10;
+  const plan = plain(context.planShelterGod(state, new Set(), false, true));
+  assert.equal(plan.assignments.length, 1);
+  assert.equal(plan.assignments[0].roomId, 3);
+});
+
 test('日常服装分配保护周常队员和配对居民的装备', () => {
   const state = view([person(1, { roomId: 1 }), person(2, { outfitId: 1 })], [room(1, 'power')],
     { items: [{ id: 1, slot: 'outfit', name: '力量服', bonus: { str: 7 } }], quests: [{ team: [2] }] });
@@ -517,6 +636,23 @@ test('自动升级保留施工位限制，挖层与造服装可独立于房间�
   assert.deepEqual(result.actions.filter(action => ['dig', 'craft', 'upgrade', 'rush'].includes(action.type)),
     [{ type: 'dig' }, { type: 'craft', roomId: 3, tier: 6 }]);
   await result.stop();
+});
+
+test('关闭房间升级子开关后不升级房间，挖层和造服装仍照常进行', async () => {
+  const state = view([person(1, { roomId: 3 })], [room(1, 'power'), room(2, 'scrap'),
+    room(3, 'tailor', { level: 3 })], { depth: 2, resources: { scrap: 10000, parts: 100 } });
+  const result = await run(state, { upgrade: true, upgradeRoom: false, dig: true, craft: true });
+  const types = result.actions.map(action => action.type);
+  assert.ok(types.includes('dig'), '仍会自动挖层');
+  assert.ok(types.includes('craft'), '仍会自动造服装');
+  assert.ok(!types.includes('upgrade'), '不应升级任何房间');
+  await result.stop();
+  // 只开造服装、关闭房间升级时，服装仍会自动制作。
+  const onlyCraft = await run(state, { upgrade: true, upgradeRoom: false, dig: false, craft: true });
+  assert.ok(onlyCraft.actions.some(action => action.type === 'craft'));
+  assert.ok(!onlyCraft.actions.some(action => action.type === 'dig'));
+  assert.ok(!onlyCraft.actions.some(action => action.type === 'upgrade'));
+  await onlyCraft.stop();
 });
 
 test('自动升级包含垃圾分拣站和进阶建筑，进阶建筑默认排在最后', async () => {
@@ -737,7 +873,7 @@ test('自动造服装用一名居民依次给多间空工坊开工', async () =>
   await result.stop();
 });
 
-test('服装工坊无人时从废料回收站临时借人，开工后立即回岗', async () => {
+test('服装工坊无人且废料已堆满时从废料回收站临时借人，开工后立即回岗', async () => {
   const state = view([person(1, { roomId: 2, stats: stats(5, { end: 3 }) })],
     [room(1, 'tailor', { level: 3 }), room(2, 'scrap')],
     { resources: { scrap: 10000, parts: 100 } });
@@ -774,6 +910,40 @@ test('服装工坊无人且没有可借调居民时等待，不提交制作', as
   await result.tick(600000);
   await result.tick(600000);
   assert.match(result.task.logs.join('\n'), /没有可调用的待岗居民、服装工坊居民或废料回收站居民/);
+  await result.stop();
+});
+// 废料上限 = 1500 + 600×Σ废料房格数×C(等级)；3 级 1 格废料房上限 2760。
+test('废料没堆满时不从废料回收站借人去工坊，堆满后照常开工', async () => {
+  for (const [multi, scrap, crafted] of [[false, 2000, false], [true, 2000, false], [false, 5000, true], [true, 5000, true]]) {
+    const state = view([person(1, { roomId: 2, stats: stats(5, { end: 3 }) })],
+      [room(1, 'tailor', { level: 3 }), room(2, 'scrap', { level: 3, floor: 2 })],
+      { resources: { scrap, parts: 200 } });
+    state.serverTime = at(12);
+    const result = await run(state, { upgrade: true, dig: false, craft: true, craftMulti: multi });
+    for (let step = 0; step < 6; step++) await result.tick(600000);
+    const moves = result.actions.filter(action => ['assign', 'craft'].includes(action.type));
+    assert.equal(moves.some(action => action.type === 'craft' || action.roomId !== 2), crafted, `multi=${multi} scrap=${scrap}`);
+    assert.equal(result.server.state.rooms.some(item => item.craft), crafted, `multi=${multi} scrap=${scrap}`);
+    assert.equal(result.server.state.residents[0].roomId, 2);
+    await result.stop();
+  }
+});
+
+// 3 级 1 格废料房上限 2760：库存 2500 未满时不借人，调到 5000 后堆满才从废料房借待岗居民开工。
+// 只开造服装时不能升级，改开自动升级；满级大门没有可升级的，避免自动升级改变废料上限。
+test('废料堆满后托管下一轮从废料回收站借人去工坊开工', async () => {
+  const state = view([person(1, { roomId: 2 }), person(2, { roomId: 9 }), person(3)],
+    [room(1, 'tailor', { level: 3 }), room(2, 'scrap', { level: 3, floor: 1 }), room(9, 'door', { level: 3 })],
+    { resources: { scrap: 2500, parts: 200 } });
+  state.serverTime = at(12);
+  const result = await run(state, { upgrade: true, dig: false, craft: true, upgradeOrder: ['door'] });
+  for (let step = 0; step < 2; step++) await result.tick(600000);
+  assert.equal(result.server.state.rooms.some(item => item.craft), false);
+  // 待岗居民没被塞进正在制作的工坊，废料房的人也还在产废料。
+  result.server.state.resources.scrap = 5000;
+  for (let step = 0; step < 2; step++) await result.tick(600000);
+  assert.equal(result.server.state.rooms.some(item => item.craft), true, result.task.logs.join('\n'));
+  assert.equal(result.actions.filter(action => action.type === 'assign')[0].residentId, 3, '从废料回收站借走待岗居民 3 开工');
   await result.stop();
 });
 
@@ -1545,6 +1715,20 @@ test('门卫只补门外闲置成人，保护岗位、任务、挂载，被移�
   await result.stop();
 });
 
+test('门外待岗先补生产空位，大门只拿剩下的人，废料没满时先填废料回收站', async () => {
+  // 三间门外待岗居民，废料没堆满、废料回收站有一格空位，大门有 2 个名额。
+  const state = view([person(1), person(2), person(3)],
+    [room(1, 'door'), room(2, 'scrap', { width: 3 }), room(3, 'power')], { resources: { scrap: 0 } });
+  const result = await run(state, { god: true });
+  const assigned = id => result.actions.filter(item => item.type === 'assign' && item.residentId === id).map(item => item.roomId);
+  // 先补产出为负的电力，再填补满废料回收站的空位，剩下 1 人进大门，不把人都放进大门。
+  assert.deepEqual(assigned(1), [3], result.task.logs.join('\n'));
+  assert.deepEqual(assigned(2), [2], result.task.logs.join('\n'));
+  assert.deepEqual(assigned(3), [2], result.task.logs.join('\n'));
+  assert.equal(result.actions.filter(item => item.type === 'assign' && item.roomId === 1).length, 0, result.task.logs.join('\n'));
+  await result.stop();
+});
+
 test('新人保留星标姓名并安排空位，单属性仅遣散本次新增且严格低于阈值者', async () => {
   const result = await run(view([person(1, { name: '亲本★', stats: stats(3, { str: 9 }) })],
     [room(1, 'radio'), room(2, 'power', { width: 3 })]), { dismissStat: true });
@@ -1713,5 +1897,191 @@ test('六格合并房间不会中断托管或提示房间数据已变化', async
   await result.tick(30000);
   assert.ok(!result.task.logs.some(line => line.includes('房间数据已变化')), result.task.logs.join('\n'));
   assert.equal(result.task.running, true);
+  await result.stop();
+});
+
+test('布局改造：6 格废料层拆成 3 格废料，并从别处搬闲置冷却塔补右侧值班', async () => {
+  const state = view([
+    person(1, { roomId: 2 }), person(2, { roomId: 2 }), person(3, { roomId: 2 }), person(10), person(11)
+  ], [room(1, 'elevator', { floor: 1, col: 1 }),
+    room(2, 'scrap', { floor: 1, col: 2, width: 6, level: 2 }),
+    room(3, 'elevator', { floor: 2, col: 1 }),
+    room(4, 'elevator', { floor: 3, col: 1 }), room(5, 'cooling_tower', { floor: 3, col: 2, width: 3 })],
+  { depth: 3, resources: { scrap: 3000, parts: 100 } });
+  const result = await run(state, { layout: true });
+  for (let round = 0; round < 20; round++) await result.tick(3600000);
+  const rooms = result.server.state.rooms.filter(item => item.type !== 'elevator' && item.floor === 1).sort((a, b) => a.col - b.col);
+  const forDebug = result.task.logs.join('\n');
+  assert.equal(result.server.state.rooms.some(item => item.id === 2 && item.width === 6), false, '拆分后不应残留房间 2');
+  assert.deepEqual(rooms.map(item => [item.type, item.col, item.width]), [['scrap', 2, 3], ['cooling_tower', 5, 3]], forDebug);
+  assert.ok(rooms.every(item => item.builtAt <= result.server.serverTime), '搬来的冷却塔已建好');
+  const tower = rooms[1];
+  assert.ok(result.server.state.residents.some(resident => resident.roomId === tower.id), '冷却塔有居民值班');
+  const logs = result.task.logs.join('\n');
+  assert.ok(!logs.includes('布局改造：第 1 层操作失败'), logs);
+  assert.match(logs, /布局改造：第 1 层改造完成/);
+  assert.equal(result.task.layoutFloor, null, '改造完成后清除断点');
+  assert.ok(result.actions.some(action => action.type === 'split_room' && action.roomId === 2), '先把 6 格拆成单格');
+  // 下面已有电梯空层：右侧 3 格整间移到空层末尾，不再拆掉（拆房只退一半投入并降低废料上限）。
+
+  assert.equal(result.actions.filter(action => action.type === 'move_room').length, 4, '3 格废料搬到空层 + 1 间闲置冷却塔搬回来');
+  assert.ok(result.actions.some(action => action.type === 'move_room' && action.roomId === 5 && action.floor === 1),
+    '冷却塔从第 3 层搬到第 1 层');
+  assert.equal(result.actions.filter(action => action.type === 'build').length, 0, '只搬不建');
+  assert.equal(result.actions.filter(action => action.type === 'demolish').length, 0, '改造不拆废料房');
+  assert.equal(result.actions.filter(action => action.type === 'auto_merge').length, 3, '3 个分离单格逐个恢复自动合并');
+  const moved = result.server.state.rooms.filter(item => item.floor === 2 && item.type === 'scrap').sort((a, b) => a.col - b.col);
+  assert.deepEqual(moved.map(item => item.width), [3], '移到第 2 层的 3 格废料并成一间');
+  assert.equal(result.server.state.rooms.some(item => item.id === 5), true, '冷却塔保留原房间号');
+  assert.equal(result.server.state.rooms.find(item => item.id === 5).floor, 1, '冷却塔已离开原楼层');
+  await result.stop();
+});
+
+test('布局改造：没有闲置冷却塔时不拆，等待', async () => {
+  const state = view([person(1, { roomId: 2 }), person(2, { roomId: 2 })], [room(1, 'elevator', { floor: 1, col: 1 }),
+    room(2, 'scrap', { floor: 1, col: 2, width: 6 })], { depth: 1, resources: { scrap: 100 } });
+  // 用真实时间戳，避免节流日志把首次提示吞掉。
+  state.serverTime = at(12);
+  const result = await run(state, { layout: true });
+  await result.tick(10000);
+  assert.equal(result.actions.filter(action => action.type === 'split_room' || action.type === 'demolish').length, 0);
+  assert.equal(result.task.layoutFloor, null);
+  assert.match(result.task.logs.join('\n'), /闲置冷却塔/, result.task.logs.join('\n'));
+  await result.stop();
+});
+
+test('布局改造：3 格废料层右侧留空后，别处出现闲置冷却塔会补搬过去', async () => {
+  const state = view([person(1, { roomId: 2 }), person(10)], [room(1, 'elevator', { floor: 1, col: 1 }),
+    room(2, 'scrap', { floor: 1, col: 2, width: 3 }), room(3, 'elevator', { floor: 2, col: 1 })],
+    { depth: 2, resources: { scrap: 100 } });
+  state.serverTime = at(12);
+  const result = await run(state, { layout: true });
+  await result.tick(10000);
+  assert.equal(result.actions.some(action => action.type === 'move_room'), false, '没有闲置塔时先不搬');
+  // 等别处出现一间闲置冷却塔（塔和同层岗位都没人），下一轮补搬过来并安排值班。
+  result.server.state.rooms.push(room(4, 'cooling_tower', { floor: 2, col: 2, width: 3 }));
+  await result.tick(600000);
+  const tower = result.server.state.rooms.find(item => item.id === 4);
+  assert.ok(tower, '冷却塔保留原房间');
+  assert.equal(tower.floor, 1, result.task.logs.join('\n'));
+  assert.deepEqual([tower.type, tower.col, tower.width], ['cooling_tower', 5, 3]);
+  assert.ok(result.server.state.residents.some(resident => resident.roomId === 4), '补搬后安排值班');
+  await result.stop();
+});
+
+test('目标建造地热冷却塔不依赖布局改造脚本，改造断点不污染普通建造', async () => {
+  const state = view([], [room(1, 'elevator', { floor: 1, col: 1 })],
+    { depth: 70, resources: { scrap: 10000, parts: 100 }, progress: { level: 20 } });
+  const result = await run(state, { target: true, targetRoom: 'cooling_tower', targetCount: 3 });
+  // 改造中途的断点被测试辅助当作上次运行的 task 继承；未开启布局改造时不能恢复它。
+  result.task.layoutFloor = 70;
+  for (let round = 0; round < 3; round++) await result.tick();
+  assert.equal(result.actions.filter(action => action.type === 'build' && action.room === 'cooling_tower').length, 3,
+    result.task.logs.join('\n'));
+  assert.ok(!result.task.logs.join('\n').includes('shelterLayoutBuildSpot'), result.task.logs.join('\n'));
+  await result.stop();
+});
+
+test('布局改造：已有 3 废料 + 3 冷却塔但无人值班时只从门外待岗补人，不动同层废料回收站', async () => {
+  const state = view([person(1, { roomId: 2 }), person(2, { roomId: 2 }), person(10)], [room(1, 'elevator', { floor: 1, col: 1 }),
+    room(2, 'scrap', { floor: 1, col: 2, width: 3 }), room(3, 'cooling_tower', { floor: 1, col: 5, width: 3 }),
+    room(4, 'elevator', { floor: 2, col: 1 }), room(5, 'diner', { floor: 2, col: 2 })], { depth: 2, resources: { scrap: 20000 } });
+  state.serverTime = at(12);
+  const result = await run(state, { layout: true });
+  await result.tick(10000);
+  assert.equal(result.actions.filter(action => action.type === 'assign' && action.roomId === 3).length, 1);
+  // 只调门外待岗的 10；同层废料回收站的人留在原地，否则塔加成会加在 0 产出上。
+  assert.equal(result.server.state.residents.find(resident => resident.id === 10).roomId, 3);
+  assert.equal(result.server.state.residents.find(resident => resident.id === 1).roomId, 2);
+  assert.equal(result.server.state.residents.find(resident => resident.id === 2).roomId, 2);
+  assert.equal(result.actions.filter(action => action.type === 'split_room' || action.type === 'demolish' || action.type === 'build').length, 0);
+  await result.stop();
+});
+
+test('布局改造：多间冷却塔补值班时不会把已值班的人从另一间塔调走', async () => {
+  // 两间塔各有人、第三间空着；同层废料有人、门外没人：不能把废料房的人抽上塔，
+  // 也不能把已经值班的人从另一间塔调走，否则会互相抢人、无限轮换。
+  // 等级不同，游戏不会自动合并成整间。
+  const state = view([person(1, { roomId: 3 }), person(2, { roomId: 4 }), person(3, { roomId: 2 })],
+    [room(1, 'elevator', { floor: 1, col: 1 }), room(2, 'scrap', { floor: 1, col: 2, width: 3 }),
+      room(3, 'cooling_tower', { floor: 1, col: 5, level: 1 }), room(4, 'cooling_tower', { floor: 1, col: 6, level: 2 }),
+      room(5, 'cooling_tower', { floor: 1, col: 7, level: 3 })], { depth: 1, resources: { scrap: 20000 } });
+  state.serverTime = at(12);
+  const result = await run(state, { layout: true });
+  await result.tick(10000);
+  assert.equal(result.actions.filter(action => action.type === 'assign').length, 0, result.task.logs.join('\n'));
+  assert.equal(result.server.state.residents.find(resident => resident.id === 1).roomId, 3);
+  assert.equal(result.server.state.residents.find(resident => resident.id === 2).roomId, 4);
+  assert.equal(result.server.state.residents.find(resident => resident.id === 3).roomId, 2, '废料房的人留在原地');
+  assert.match(result.task.logs.join('\n'), /门外没有待岗居民/, result.task.logs.join('\n'));
+  await result.stop();
+});
+
+test('布局改造：废料房 0 人干活、人却都在冷却塔时，把塔里的人调回废料房', async () => {
+  // 同层 3 格废料 0 人、三间 1 格塔各 1 人：塔加成乘在 0 产出上没有意义。
+  const state = view([person(1, { roomId: 3 }), person(2, { roomId: 4 }), person(3, { roomId: 5 })],
+    [room(1, 'elevator', { floor: 1, col: 1 }), room(2, 'scrap', { floor: 1, col: 2, width: 3 }),
+      room(3, 'cooling_tower', { floor: 1, col: 5, separate: true }),
+      room(4, 'cooling_tower', { floor: 1, col: 6, separate: true }),
+      room(5, 'cooling_tower', { floor: 1, col: 7, separate: true })], { depth: 1, resources: { scrap: 20000 } });
+  state.serverTime = at(12);
+  const result = await run(state, { layout: true });
+  await result.tick(10000);
+  const logs = result.task.logs.join('\n');
+  const assigns = result.actions.filter(action => action.type === 'assign');
+  assert.equal(assigns.length, 3, logs);
+  assert.ok(assigns.every(action => action.roomId === 2), logs);
+  assert.equal(result.server.state.residents.filter(resident => resident.roomId === 2).length, 3);
+  assert.equal(result.server.state.residents.filter(resident => [3, 4, 5].includes(resident.roomId)).length, 0);
+  assert.match(logs, /塔加成没有产出可加/, logs);
+  // 修好后不再从废料房反抽人上塔；门外没人待岗就等待。
+  await result.tick(600000);
+  assert.equal(result.actions.filter(action => action.type === 'assign').length, 3, logs);
+  await result.stop();
+});
+
+test('布局改造：并排的同级空冷却塔会恢复自动合并，值班只需要 1 人', async () => {
+  // 三间 1 格塔分开摆着要 3 个人值班；合并成一间 3 格塔后只要 1 个人就能吃满 +24%。
+  const state = view([person(1, { roomId: 2 })], [room(1, 'elevator', { floor: 1, col: 1 }),
+    room(2, 'scrap', { floor: 1, col: 5, width: 3 }),
+    room(3, 'cooling_tower', { floor: 1, col: 2, separate: true }),
+    room(4, 'cooling_tower', { floor: 1, col: 3, separate: true }),
+    room(5, 'cooling_tower', { floor: 1, col: 4, separate: true })], { depth: 1, resources: { scrap: 20000 } });
+  state.serverTime = at(12);
+  const result = await run(state, { layout: true });
+  for (let round = 0; round < 3; round++) await result.tick(600000);
+  const towers = result.server.state.rooms.filter(room => room.type === 'cooling_tower');
+  assert.equal(towers.length, 1, result.task.logs.join('\n'));
+  assert.equal(towers[0].width, 3);
+  assert.equal(result.actions.filter(action => action.type === 'auto_merge' && [3, 4, 5].includes(action.roomId)).length, 3);
+  await result.stop();
+});
+
+test('布局改造：闲置冷却塔比右侧空位宽时先拆成单格，再搬 3 格并值班', async () => {
+  // 第 2 层一间 6 格闲置塔；目标层右侧只有 3 格，整间搬不进来，要先拆成单格。
+  // 第 2 层放满了塔，右侧 3 格废料无处可移，只能拆掉（库存低于拆后上限）。
+  const state = view([person(1, { roomId: 2 }), person(2, { roomId: 2 }), person(3, { roomId: 2 }), person(10)],
+    [room(1, 'elevator', { floor: 1, col: 1 }), room(2, 'scrap', { floor: 1, col: 2, width: 6, level: 2 }),
+      room(3, 'elevator', { floor: 2, col: 1 }), room(4, 'cooling_tower', { floor: 2, col: 2, width: 6 })],
+    { depth: 2, resources: { scrap: 100, parts: 100 } });
+  const result = await run(state, { layout: true });
+  for (let round = 0; round < 20; round++) await result.tick(3600000);
+  const logs = result.task.logs.join('\n');
+  assert.equal(result.task.layoutFloor, null, logs);
+  // 先拆 6 格废料，再拆 6 格闲置塔；不新建、不拆废料房（只拆右侧 3 格）。
+  assert.ok(result.actions.some(action => action.type === 'split_room' && action.roomId === 2), '先拆 6 格废料');
+  assert.ok(result.actions.some(action => action.type === 'split_room' && action.roomId === 4), '再拆过宽的闲置塔');
+  assert.equal(result.actions.filter(action => action.type === 'build').length, 0, '只搬不建');
+  assert.equal(result.actions.filter(action => action.type === 'demolish').length, 3, '右侧 3 格无处可移时拆掉');
+  assert.equal(result.actions.filter(action => action.type === 'move_room').length, 3, '搬 3 格单格塔到右侧');
+  const rooms = result.server.state.rooms.filter(item => item.type !== 'elevator' && item.floor === 1).sort((a, b) => a.col - b.col);
+  assert.deepEqual(rooms.map(item => [item.type, item.col, item.width]), [['scrap', 2, 3], ['cooling_tower', 5, 3]], logs);
+  const tower = rooms[1];
+  assert.ok(result.server.state.residents.some(resident => resident.roomId === tower.id), '冷却塔有居民值班');
+  assert.match(logs, /第 2 层 6 格闲置冷却塔（房间 4）比右侧空位宽，先拆成单格/, logs);
+  assert.match(logs, /布局改造：第 1 层改造完成/, logs);
+  // 源楼层剩下 3 个单格塔（独立、不自动合并），塔房间号保留 5/6/7 之类的新单格。
+  const left = result.server.state.rooms.filter(item => item.floor === 2 && item.type === 'cooling_tower');
+  assert.equal(left.reduce((sum, item) => sum + item.width, 0), 3, '6 格拆开后搬走 3 格，剩余 3 格');
   await result.stop();
 });

@@ -54,16 +54,18 @@ function planShelterGod(view, excludedIds = new Set(), onlyFinishedTraining = fa
     }
     return null;
   }
-  // 允许属性练满 后的岗位：先补电力、食物、净水缺口，三项都为正收益时优先废料、再零件（保证废料不为负）、治疗针，最后电台。
+  // 允许属性练满 后的岗位：先补电力、食物、净水缺口（产出为负且库存偏低），
+  // 废料还没堆满时接着补废料回收站，再零件（保证废料不为负）、治疗针，最后电台。
+  // 富余的电力、食物、净水不再无条件塞满，避免练满的居民被硬塞回发电站、餐厅。
   function chooseJob(resident) {
     const free = room => room.width * 2 - occupants(room);
     const candidates = rooms.filter(room => names[room.type] && room.type !== 'training' && room.builtAt <= now &&
       room.upgradeAt === null && !room.incident && !room.unpowered && free(room) > 0);
     if (model) {
-      const net = model.net(assignments);
-      const deficits = ['power', 'food', 'water'].filter(key => net[key] < 0).sort((left, right) => net[left] - net[right]);
-      // 缺口补齐后优先零件工坊，再废料回收站、医务室，最后电台；零件不能把废料吃成负数。
-      const order = [...deficits, 'parts', 'scrap', 'stimpak'];
+      const deficits = workforceDeficits(view, model.net(assignments));
+      const scrapCapacity = workforceStorageCapacity(view, 'scrap');
+      const scrapLow = scrapCapacity === null || (Number(view.state.resources?.scrap) || 0) < scrapCapacity;
+      const order = [...deficits, ...(scrapLow ? ['scrap'] : []), 'parts', 'stimpak'];
       for (const resource of order) {
         const options = candidates.filter(room => model.types[room.type]?.resource === resource)
           .map(room => ({ room, net: model.net([...assignments, { residentId: resident.id, roomId: room.id }]) }))
@@ -72,14 +74,9 @@ function planShelterGod(view, excludedIds = new Set(), onlyFinishedTraining = fa
             left.room.floor - right.room.floor || left.room.id - right.room.id);
         if (options.length) return options[0].room;
       }
-      // 没有缺口且零件工坊、废料回收站、医务室、电台都满员时，把空闲居民补进电力、
-      // 食物、净水等还有空位的生产房间，避免有人闲置而资源库存长期不满。
-      const spare = candidates.filter(room => room.type !== 'radio')
-        .sort((left, right) => right.level - left.level || right.width - left.width ||
-          left.floor - right.floor || left.id - right.id);
-      if (spare.length) return spare[0];
+      // 没有缺口、废料也堆满且零件工坊、医务室都满员时，才去电台；没有电台岗位就留在门外休息区。
       return candidates.filter(room => room.type === 'radio')
-        .sort((left, right) => right.level - left.level || left.floor - right.floor || left.id - right.id)[0] ?? null;
+        .sort((left, right) => right.room.level - left.room.level || left.floor - right.floor || left.id - right.id)[0] ?? null;
     }
     // 未注入产出模型时按最高属性对应岗位兜底。
     const highest = keys.filter(key => resident.stats[key] === Math.max(...keys.map(item => resident.stats[item])));

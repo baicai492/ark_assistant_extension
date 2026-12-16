@@ -27,8 +27,8 @@ const trainingInputs = [trainCharisma, trainLuck];
 const trainingOptions = () => ({ trainCharisma: trainCharisma.checked, trainLuck: trainLuck.checked });
 try {
   const saved = JSON.parse(localStorage.getItem('fengbao-auto-training') || localStorage.getItem('fengbao-workforce-options') || '{}');
-  trainCharisma.checked = saved.trainCharisma === true;
-  trainLuck.checked = saved.trainLuck === true;
+  trainCharisma.checked = saved.trainCharisma !== false;
+  trainLuck.checked = saved.trainLuck !== false;
 } catch { /* 不可读时保留默认值。 */ }
 for (const input of trainingInputs) input.addEventListener('change', () => {
   try { localStorage.setItem('fengbao-auto-training', JSON.stringify(trainingOptions())); } catch {}
@@ -43,18 +43,24 @@ const questEnabled = document.querySelector('#quest-enabled');
 const questSection = document.querySelector('#quest-section');
 const upgradeEnabled = document.querySelector('#upgrade-enabled');
 const upgradeSection = document.querySelector('#upgrade-section');
+const upgradeRoomEnabled = document.querySelector('#upgrade-room-enabled');
 const upgradeDigEnabled = document.querySelector('#upgrade-dig-enabled');
 const upgradeCraftEnabled = document.querySelector('#upgrade-craft-enabled');
 const upgradeCraftMultiEnabled = document.querySelector('#upgrade-craft-multi-enabled');
 const upgradeCraftStat = document.querySelector('#upgrade-craft-stat');
 const targetSection = document.querySelector('#target-section');
 const targetEnabled = document.querySelector('#target-enabled');
+const layoutSection = document.querySelector('#layout-section');
+const layoutEnabled = document.querySelector('#layout-enabled');
 const targetRoom = document.querySelector('#target-room');
 const targetCount = document.querySelector('#target-count');
 const targetStat = document.querySelector('#target-stat');
 const targetAdd = document.querySelector('#target-add');
 const targetQueueList = document.querySelector('#target-queue');
 const upgradeOrderList = document.querySelector('#upgrade-order');
+
+
+
 const toggle = document.querySelector('#toggle');
 const status = document.querySelector('#status');
 const logs = document.querySelector('#logs');
@@ -78,12 +84,12 @@ let tabId, running = false, polling, godCycle;
 const logLimit = 2000;
 let logSignature = '';
 
-// 自动升级顺序：每项都是具体房间类型，运行时按这个顺序找下一间可升级的房间。
+// 自动建造升级顺序：每项都是具体房间类型，运行时按这个顺序找下一间可升级的房间。
 const upgradeLabels = {
   power: '发电站', scrap: '废料回收站', workshop: '零件工坊', diner: '餐厅', water: '净水站',
   quarters: '宿舍', storage: '仓库', training: '训练室', armory: '武器工坊', tailor: '服装工坊', door: '大门',
   medbay: '医务室', radio: '电台', sorter: '垃圾分拣站',
-  smelter: '冶炼炉', hydroponics: '水培温室', fusion_reactor: '核聚变堆', battery_bank: '蓄电阵列',
+  smelter: '精密冶炼炉', hydroponics: '水培温室', fusion_reactor: '核聚变堆', battery_bank: '蓄电阵列',
   cooling_tower: '地热冷却塔', air_scrubber: '空气净化穹顶', drone_bay: '无人机港', mod_bench: '装备改装台',
   munitions_plant: '弹药与军械厂', surface_turret: '地表哨塔', radar_station: '深空雷达站',
   freight_hub: '跨界货运站', awakening_pod: '基因觉醒舱'
@@ -146,7 +152,7 @@ const targetRoomLabels = {
   power: '发电站', diner: '餐厅', water: '净水站', scrap: '废料回收站', quarters: '宿舍', storage: '仓库',
   medbay: '医务室', training: '训练室', workshop: '零件工坊', armory: '武器工坊', tailor: '服装工坊',
   radio: '电台', sorter: '垃圾分拣站',
-  smelter: '冶炼炉', hydroponics: '水培温室', fusion_reactor: '核聚变堆', battery_bank: '蓄电阵列',
+  smelter: '精密冶炼炉', hydroponics: '水培温室', fusion_reactor: '核聚变堆', battery_bank: '蓄电阵列',
   cooling_tower: '地热冷却塔', air_scrubber: '空气净化穹顶', drone_bay: '无人机港', mod_bench: '装备改装台',
   munitions_plant: '弹药与军械厂', surface_turret: '地表哨塔', radar_station: '深空雷达站',
   freight_hub: '跨界货运站', awakening_pod: '基因觉醒舱'
@@ -293,13 +299,16 @@ function updateOptions() {
   dismissOptions.disabled = running || !dismissNewcomers.checked;
   dismissTotal.disabled = running || !dismissNewcomers.checked || !dismissEnabled.checked;
   dismissStatKey.disabled = dismissStat.disabled = running || !dismissNewcomers.checked || !dismissStatEnabled.checked;
+
   populationEnabled.disabled = running;
   populationOptions.disabled = populationTotal.disabled = populationMinIdle.disabled = running || !populationEnabled.checked;
+  upgradeRoomEnabled.disabled = running || !upgradeEnabled.checked;
   upgradeDigEnabled.disabled = running || !upgradeEnabled.checked;
   upgradeCraftEnabled.disabled = running || !upgradeEnabled.checked;
   upgradeCraftMultiEnabled.disabled = running || !upgradeEnabled.checked || !upgradeCraftEnabled.checked;
   upgradeCraftStat.disabled = running || !upgradeEnabled.checked || !upgradeCraftEnabled.checked;
   targetEnabled.disabled = running;
+  layoutEnabled.disabled = running;
   targetRoom.disabled = running || !targetEnabled.checked;
   targetCount.disabled = running || !targetEnabled.checked;
   targetStat.disabled = running || !targetEnabled.checked || targetRoom.value !== 'training';
@@ -323,8 +332,10 @@ function updateOptions() {
   if (!questEnabled.checked) questSection.open = false;
   if (!upgradeEnabled.checked) upgradeSection.open = false;
   if (!targetEnabled.checked) targetSection.open = false;
+  if (!layoutEnabled.checked) layoutSection.open = false;
+
 }
-for (const [section, checkbox] of [[rescueSection, rescueEnabled], [dismissSection, dismissNewcomers], [populationSection, populationEnabled], [godSection, godEnabled], [birthSection, birthEnabled], [questSection, questEnabled], [upgradeSection, upgradeEnabled], [targetSection, targetEnabled]]) {
+for (const [section, checkbox] of [[rescueSection, rescueEnabled], [dismissSection, dismissNewcomers], [populationSection, populationEnabled], [godSection, godEnabled], [birthSection, birthEnabled], [questSection, questEnabled], [upgradeSection, upgradeEnabled], [targetSection, targetEnabled], [layoutSection, layoutEnabled]]) {
   section.querySelector('summary').addEventListener('click', event => {
     // 标题点击交给勾选框处理，由 change 事件统一联动展开与收起。
     if (event.target.tagName === 'SPAN' && !checkbox.disabled) {
@@ -403,7 +414,7 @@ async function refresh() {
   clearTimeout(polling);
   const [result] = await chrome.scripting.executeScript({ target: { tabId }, func: () => {
     const task = globalThis.__fengbaoShelterAuto;
-    return task ? { running: task.running, stopRequested: task.stopRequested, intervalSeconds: task.intervalSeconds, rescueEnabled: task.rescueEnabled, rescueMode: task.rescueMode, rescueCount: task.rescueCount, recallEvents: task.recallEvents, dismissEnabled: task.dismissEnabled, dismissTotal: task.dismissTotal, dismissStatEnabled: task.dismissStatEnabled, dismissStatKey: task.dismissStatKey, dismissStat: task.dismissStat, populationOptions: task.populationOptions, godEnabled: task.godEnabled, birthEnabled: task.birthEnabled, questEnabled: task.questEnabled, upgradeEnabled: task.upgradeEnabled, upgradeDigEnabled: task.upgradeDigEnabled, craftOutfitsEnabled: task.craftOutfitsEnabled, craftMultiEnabled: task.craftMultiEnabled, craftOutfitStat: task.craftOutfitStat, targetEnabled: task.targetEnabled, targetRoom: task.targetRoom, targetCount: task.targetCount, targetStat: task.targetStat, targetQueue: task.targetQueue, upgradeOrder: task.upgradeOrder, trainingOptions: task.trainingOptions, parentReturns: task.parentReturns, incidentSnapshot: task.incidentSnapshot, logs: task.logs, message: task.message, nextAt: task.nextAt } : null;
+    return task ? { running: task.running, stopRequested: task.stopRequested, intervalSeconds: task.intervalSeconds, rescueEnabled: task.rescueEnabled, rescueMode: task.rescueMode, rescueCount: task.rescueCount, recallEvents: task.recallEvents, dismissEnabled: task.dismissEnabled, dismissTotal: task.dismissTotal, dismissStatEnabled: task.dismissStatEnabled, dismissStatKey: task.dismissStatKey, dismissStat: task.dismissStat, populationOptions: task.populationOptions, godEnabled: task.godEnabled, birthEnabled: task.birthEnabled, questEnabled: task.questEnabled, upgradeEnabled: task.upgradeEnabled, upgradeRoomEnabled: task.upgradeRoomEnabled, upgradeDigEnabled: task.upgradeDigEnabled, craftOutfitsEnabled: task.craftOutfitsEnabled, craftMultiEnabled: task.craftMultiEnabled, craftOutfitStat: task.craftOutfitStat, targetEnabled: task.targetEnabled, targetRoom: task.targetRoom, targetCount: task.targetCount, targetStat: task.targetStat, targetQueue: task.targetQueue, layoutEnabled: task.layoutEnabled, upgradeOrder: task.upgradeOrder, trainingOptions: task.trainingOptions, parentReturns: task.parentReturns, incidentSnapshot: task.incidentSnapshot, logs: task.logs, message: task.message, nextAt: task.nextAt } : null;
   } });
   const task = result.result;
   running = Boolean(task?.running);
@@ -413,8 +424,8 @@ async function refresh() {
   toggle.formNoValidate = running;
   interval.disabled = recall.disabled = rescueEnabled.disabled = dismissNewcomers.disabled = godEnabled.disabled = birthEnabled.disabled = questEnabled.disabled = upgradeEnabled.disabled = running;
   if (running) {
-    trainCharisma.checked = task.trainingOptions?.trainCharisma === true;
-    trainLuck.checked = task.trainingOptions?.trainLuck === true;
+    trainCharisma.checked = task.trainingOptions?.trainCharisma !== false;
+    trainLuck.checked = task.trainingOptions?.trainLuck !== false;
     interval.value = task.intervalSeconds; recall.value = task.recallEvents;
     rescueEnabled.checked = task.rescueEnabled; rescueAuto.checked = task.rescueMode === 'auto'; rescueWorkers.checked = task.rescueMode === 'workers'; rescueCount.value = task.rescueCount;
     dismissNewcomers.checked = task.dismissEnabled || task.dismissStatEnabled;
@@ -430,11 +441,13 @@ async function refresh() {
     birthEnabled.checked = task.birthEnabled;
     questEnabled.checked = task.questEnabled;
     upgradeEnabled.checked = Boolean(task.upgradeEnabled);
+    upgradeRoomEnabled.checked = task.upgradeRoomEnabled !== false;
     upgradeDigEnabled.checked = Boolean(task.upgradeDigEnabled);
     upgradeCraftEnabled.checked = Boolean(task.craftOutfitsEnabled);
     upgradeCraftMultiEnabled.checked = Boolean(task.craftMultiEnabled);
     upgradeCraftStat.value = task.craftOutfitStat || '';
     targetEnabled.checked = Boolean(task.targetEnabled);
+    layoutEnabled.checked = Boolean(task.layoutEnabled);
     // 运行中的队列以任务内存为准；旧任务没有队列时退回单项配置。
     if (task.targetEnabled) {
       let nextQueue = normalizeTargetQueue(task.targetQueue ?? []);
@@ -451,10 +464,12 @@ async function refresh() {
     targetCount.value = task.targetCount ?? 12;
     targetStat.value = task.targetStat ?? 'str';
     renderUpgradeOrder(task.upgradeOrder ?? defaultUpgradeOrder);
+
+
   }
   if (!running) {
     // 关闭托管后功能分组统一收起，勾选状态保留，下次开启不用重新设置。
-    for (const section of [rescueSection, dismissSection, populationSection, godSection, birthSection, questSection, upgradeSection, targetSection]) section.open = false;
+    for (const section of [rescueSection, dismissSection, populationSection, godSection, birthSection, questSection, upgradeSection, targetSection, layoutSection]) section.open = false;
   }
   updateOptions();
   status.textContent = running && task?.stopRequested ? '正在关闭托管…' : task?.message ?? '尚未开启托管。';
@@ -514,8 +529,8 @@ settings.addEventListener('submit', async event => {
       // 队列以面板列表为准；列表为空时兼容旧的单项配置，由托管脚本统一校验。
       const targetItems = targetQueue.length ? normalizeTargetQueue(targetQueue)
         : [{ room: targetRoom.value, count: Number(targetCount.value), trainStat: targetStat.value }];
-      await chrome.scripting.executeScript({ target: { tabId }, files: ['stewardship/log-bridge.js', 'stewardship/upgrade-plan.js', 'stewardship/target-plan.js', 'workforce/planner.js', 'workforce/gear.js', 'stewardship/god-plan.js', 'stewardship/runner.js'] });
-      await chrome.scripting.executeScript({ target: { tabId }, func: (seconds, events, dismiss, total, statEnabled, statKey, stat, rescues, rescue, mode, god, birth, quest, training, upgrade, dig, order, craft, targetOn, room, count, targetTraining, population, storedTargetProgress, craftMulti, craftStat, targetItems) => { startShelterAuto(seconds, events, dismiss, total, statEnabled, statKey, stat, rescues, rescue, mode, god, birth, quest, training, upgrade, dig, order, craft, targetOn, room, count, targetTraining, population, storedTargetProgress, craftMulti, craftStat, targetItems); }, args: [Number(interval.value), Number(recall.value), dismissNewcomers.checked && dismissEnabled.checked, Number(dismissTotal.value), dismissNewcomers.checked && dismissStatEnabled.checked, dismissStatKey.value, Number(dismissStat.value), Number(rescueCount.value), rescueEnabled.checked, rescueAuto.checked ? 'auto' : 'workers', godEnabled.checked, birthEnabled.checked, questEnabled.checked, trainingOptions(), upgradeEnabled.checked, upgradeDigEnabled.checked, upgradeOrder, upgradeEnabled.checked && upgradeCraftEnabled.checked, targetEnabled.checked, targetRoom.value, Number(targetCount.value), targetStat.value, { enabled: populationEnabled.checked, total: Number(populationTotal.value), minIdle: Number(populationMinIdle.value) }, shelterTargetProgress, upgradeEnabled.checked && upgradeCraftEnabled.checked && upgradeCraftMultiEnabled.checked, upgradeEnabled.checked && upgradeCraftEnabled.checked ? upgradeCraftStat.value : '', targetItems] });
+      await chrome.scripting.executeScript({ target: { tabId }, files: ['stewardship/log-bridge.js', 'stewardship/upgrade-plan.js', 'stewardship/target-plan.js', 'stewardship/layout-plan.js', 'workforce/planner.js', 'workforce/gear.js', 'stewardship/god-plan.js', 'stewardship/runner.js'] });
+      await chrome.scripting.executeScript({ target: { tabId }, func: (seconds, events, dismiss, total, statEnabled, statKey, stat, rescues, rescue, mode, god, birth, quest, training, upgrade, dig, order, craft, targetOn, room, count, targetTraining, population, storedTargetProgress, craftMulti, craftStat, targetItems, layoutOn, roomUpgrade) => { startShelterAuto(seconds, events, dismiss, total, statEnabled, statKey, stat, rescues, rescue, mode, god, birth, quest, training, upgrade, dig, order, craft, targetOn, room, count, targetTraining, population, storedTargetProgress, craftMulti, craftStat, targetItems, layoutOn, roomUpgrade); }, args: [Number(interval.value), Number(recall.value), dismissNewcomers.checked && dismissEnabled.checked, Number(dismissTotal.value), dismissNewcomers.checked && dismissStatEnabled.checked, dismissStatKey.value, Number(dismissStat.value), Number(rescueCount.value), rescueEnabled.checked, rescueAuto.checked ? 'auto' : 'workers', godEnabled.checked, birthEnabled.checked, questEnabled.checked, trainingOptions(), upgradeEnabled.checked, upgradeDigEnabled.checked, upgradeOrder, upgradeEnabled.checked && upgradeCraftEnabled.checked, targetEnabled.checked, targetRoom.value, Number(targetCount.value), targetStat.value, { enabled: populationEnabled.checked, total: Number(populationTotal.value), minIdle: Number(populationMinIdle.value) }, shelterTargetProgress, upgradeEnabled.checked && upgradeCraftEnabled.checked && upgradeCraftMultiEnabled.checked, upgradeEnabled.checked && upgradeCraftEnabled.checked ? upgradeCraftStat.value : '', targetItems, layoutEnabled.checked, upgradeEnabled.checked && upgradeRoomEnabled.checked] });
       chrome.runtime.sendMessage({ type: 'fengbao-shelter-log-watch', tabId, running: true }).catch(() => {});
     }
     await refresh();

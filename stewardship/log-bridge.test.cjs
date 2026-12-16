@@ -4,7 +4,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { test } = require('node:test');
 
-test('日志桥接保存目标建造进度，忽略无效消息', async () => {
+test('日志桥接保存目标建造进度和布局改造断点，忽略无效消息', async () => {
   const script = fs.readFileSync(path.join(__dirname, 'log-bridge.js'), 'utf8');
   const listeners = [], writes = [], removals = [];
   const window = { addEventListener(name, fn) { if (name === 'message') listeners.push(fn); } };
@@ -24,4 +24,10 @@ test('日志桥接保存目标建造进度，忽略无效消息', async () => {
   await listeners[0](message({ src: 'fengbao-shelter-log', type: 'log' }));
   assert.equal(writes.length, 1);
   assert.deepEqual(removals, ['shelterTargetProgress']);
+  // 布局改造断点：楼层号写入存储，null 或非整数时删除。
+  await listeners[0](message({ src: 'fengbao-shelter-log', type: 'layout-floor', floor: 3 }));
+  await listeners[0](message({ src: 'fengbao-shelter-log', type: 'layout-floor', floor: null }));
+  await listeners[0](message({ src: 'fengbao-shelter-log', type: 'layout-floor', floor: '3' }));
+  assert.deepEqual(JSON.parse(JSON.stringify(writes.slice(1))), [{ shelterLayoutFloor: 3 }]);
+  assert.deepEqual(removals, ['shelterTargetProgress', 'shelterLayoutFloor', 'shelterLayoutFloor']);
 });

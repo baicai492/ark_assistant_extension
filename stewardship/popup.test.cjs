@@ -40,12 +40,13 @@ async function popup({ task = null, saved, stored = {}, hostError = false } = {}
     location: { origin: 'https://game.arkengine.me' },
     chrome: { storage: { local, onChanged: { addListener() {} } } }, clearTimeout() {},
     fetch: async () => ({ ok: true, json: async () => ({ serverTime: 1000000, state: { rooms: [], residents: [], births: [], quests: [] } }) }) });
+  // 与真实任务一致：运行中把面板传入的队列暴露给刷新轮询。
   vm.runInContext(`function startShelterAuto(...args) {
     globalThis.selected = args;
     globalThis.__fengbaoShelterAuto = { running: true, intervalSeconds: args[0], recallEvents: args[1],
       dismissEnabled: args[2], dismissTotal: args[3], dismissStatEnabled: args[4], dismissStatKey: args[5], dismissStat: args[6],
       rescueCount: args[7], rescueEnabled: args[8], rescueMode: args[9], godEnabled: args[10], birthEnabled: args[11],
-      questEnabled: args[12], trainingOptions: args[13], upgradeEnabled: args[14], upgradeDigEnabled: args[15], upgradeOrder: args[16], craftOutfitsEnabled: args[17], craftMultiEnabled: args[24], craftOutfitStat: args[25], targetEnabled: args[18], targetRoom: args[19], targetCount: args[20], targetStat: args[21], populationOptions: args[22], targetProgress: args[23], targetQueue: args[26], logs: [], parentReturns: [], message: '运行中' };
+      questEnabled: args[12], trainingOptions: args[13], upgradeEnabled: args[14], upgradeDigEnabled: args[15], upgradeOrder: args[16], craftOutfitsEnabled: args[17], craftMultiEnabled: args[24], craftOutfitStat: args[25], targetEnabled: args[18], targetRoom: args[19], targetCount: args[20], targetStat: args[21], targetQueue: args[26], populationOptions: args[22], targetProgress: args[23], layoutEnabled: args[27], upgradeRoomEnabled: args[28] ?? true, logs: [], parentReturns: [], message: '运行中' };
   }`, page);
   const context = vm.createContext({
     structuredClone,
@@ -81,15 +82,22 @@ test('托管面板默认600秒、原生救援三次，进阶开关关闭并传�
   assert.equal(get('interval').value, '600');
   assert.ok(get('rescue-enabled').checked && get('rescue-mode-auto').checked);
   assert.equal(get('rescue-count').value, '3');
-  for (const id of ['god-enabled', 'birth-enabled', 'quest-enabled', 'train-charisma', 'train-luck']) assert.equal(get(id).checked, false);
-  get('train-luck').checked = true; await get('train-luck').emit('change');
+  for (const id of ['god-enabled', 'birth-enabled', 'quest-enabled']) assert.equal(get(id).checked, false);
+  // 训练偏好（魅力、幸运）默认开启，可以直接勾掉并保存。
+  for (const id of ['train-charisma', 'train-luck']) assert.equal(get(id).checked, true);
+  get('train-luck').checked = false; await get('train-luck').emit('change');
   get('quest-enabled').checked = true;
   await get('settings').emit('submit');
   assert.equal(ui.page.selected[12], true);
-  assert.deepEqual(JSON.parse(JSON.stringify(ui.page.selected[13])), { trainCharisma: false, trainLuck: true });
+  assert.deepEqual(JSON.parse(JSON.stringify(ui.page.selected[13])), { trainCharisma: true, trainLuck: false });
   assert.equal(get('train-luck').disabled, true);
   const reopened = await popup({ saved: ui.values.get('fengbao-auto-training') });
-  assert.equal(reopened.elements.get('train-luck').checked, true);
+  assert.equal(reopened.elements.get('train-luck').checked, false);
+  assert.equal(reopened.elements.get('train-charisma').checked, true);
+  // 没有保存过偏好时保持默认开启。
+  const fresh = await popup();
+  assert.equal(fresh.elements.get('train-charisma').checked, true);
+  assert.equal(fresh.elements.get('train-luck').checked, true);
 });
 
 test('运行中优先显示任务内存日志，不使用滞后的存储日志', async () => {
@@ -135,6 +143,31 @@ test('托管设置保存升级挖层造服装选项，重开后恢复并按相�
   assert.deepEqual(order.slice(14, 27).map(item => item.dataset.key), ['smelter', 'hydroponics', 'fusion_reactor',
     'battery_bank', 'cooling_tower', 'air_scrubber', 'drone_bay', 'mod_bench', 'munitions_plant', 'surface_turret',
     'radar_station', 'freight_hub', 'awakening_pod']);
+});
+
+test('子菜单改名为自动建造升级，房间升级开关默认开启且可随实际任务恢复', async () => {
+  assert.match(html, /<span>自动建造升级<\/span>/);
+  const ui = await popup();
+  ui.elements.get('upgrade-enabled').checked = true;
+  await ui.elements.get('upgrade-enabled').emit('change');
+  assert.equal(ui.elements.get('upgrade-room-enabled').checked, true);
+  ui.elements.get('upgrade-room-enabled').checked = false;
+  ui.elements.get('upgrade-dig-enabled').checked = true;
+  ui.elements.get('upgrade-craft-enabled').checked = true;
+  await ui.elements.get('upgrade-craft-enabled').emit('change');
+  await ui.elements.get('settings').emit('submit');
+  assert.equal(ui.page.selected[14], true);
+  assert.equal(ui.page.selected[28], false);
+  const reopened = await popup({ stored: ui.store });
+  assert.equal(reopened.elements.get('upgrade-room-enabled').checked, false);
+  // 运行中恢复任务状态：任务里的房间升级开关为 false 时回显为关闭，未记录时按开启处理。
+  const runningOff = await popup({ task: { running: true, intervalSeconds: 600, recallEvents: 6, dismissTotal: 60,
+    upgradeEnabled: true, upgradeRoomEnabled: false, upgradeDigEnabled: true, craftOutfitsEnabled: false,
+    parentReturns: [], logs: [] } });
+  assert.equal(runningOff.elements.get('upgrade-room-enabled').checked, false);
+  const runningOld = await popup({ task: { running: true, intervalSeconds: 600, recallEvents: 6, dismissTotal: 60,
+    upgradeEnabled: true, upgradeDigEnabled: true, craftOutfitsEnabled: false, parentReturns: [], logs: [] } });
+  assert.equal(runningOld.elements.get('upgrade-room-enabled').checked, true);
 });
 
 test('多工坊同时制作默认关闭，勾选自动造服装后可开并随启动参数传递', async () => {
@@ -199,7 +232,7 @@ test('目标建造控件独立保存恢复，启动参数不挤占训练偏好�
   // 队列为空时兼容旧的单项配置，作为一项队列传给托管。
   assert.deepEqual(plain(reopened.page.selected[26]), [{ room: 'training', count: 12, trainStat: 'agi' }]);
   assert.equal(reopened.page.selected[14], false);
-  assert.deepEqual(JSON.parse(JSON.stringify(reopened.page.selected[13])), { trainCharisma: false, trainLuck: false });
+  assert.deepEqual(JSON.parse(JSON.stringify(reopened.page.selected[13])), { trainCharisma: true, trainLuck: true });
   assert.deepEqual(JSON.parse(JSON.stringify(reopened.page.selected[23])), progress);
 });
 
@@ -308,4 +341,19 @@ test('人口优化运行参数优先于本地配置，旧任务无该参数时�
   delete task.populationOptions;
   await ui.context.refresh();
   assert.equal(ui.elements.get('population-enabled').checked, false);
+});
+
+test('布局改造默认关闭，勾选后保存恢复并随启动参数传递', async () => {
+  const ui = await popup();
+  const get = id => ui.elements.get(id);
+  assert.equal(get('layout-enabled').checked, false);
+  assert.equal(get('layout-section').open, false);
+  get('layout-enabled').checked = true;
+  await get('layout-enabled').emit('change');
+  assert.equal(get('layout-section').open, true);
+  const reopened = await popup({ stored: ui.store });
+  assert.equal(reopened.elements.get('layout-enabled').checked, true);
+  await reopened.elements.get('settings').emit('submit');
+  assert.equal(reopened.page.selected[27], true);
+  assert.ok(reopened.elements.get('layout-enabled').disabled, '运行中锁定');
 });

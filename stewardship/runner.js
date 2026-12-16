@@ -1,4 +1,4 @@
-function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismissTotal, dismissStatEnabled = false, dismissStatKey = 'end', dismissStat = 4, rescueCount = 3, rescueEnabled = true, rescueMode = 'auto', godEnabled = false, birthEnabled = false, questEnabled = false, trainingOptions = {}, upgradeEnabled = false, upgradeDigEnabled = false, upgradeOrder = [], craftOutfitsEnabled = false, targetEnabled = false, targetRoom = '', targetCount = 0, targetStat = 'str', populationOptions = {}, targetProgress = null, craftMultiEnabled = false, craftOutfitStat = '', targetQueue = []) {
+function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismissTotal, dismissStatEnabled = false, dismissStatKey = 'end', dismissStat = 4, rescueCount = 3, rescueEnabled = true, rescueMode = 'auto', godEnabled = false, birthEnabled = false, questEnabled = false, trainingOptions = {}, upgradeEnabled = false, upgradeDigEnabled = false, upgradeOrder = [], craftOutfitsEnabled = false, targetEnabled = false, targetRoom = '', targetCount = 0, targetStat = 'str', populationOptions = {}, targetProgress = null, craftMultiEnabled = false, craftOutfitStat = '', targetQueue = [], layoutEnabled = false, upgradeRoomEnabled = true) {
   const previous = globalThis.__fengbaoShelterAuto;
   if (previous?.running) return;
   if (globalThis.__fengbaoWorkAssignment?.running || globalThis.__fengbaoDormAssignment?.running ||
@@ -20,6 +20,8 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
   if (upgradeEnabled && !Array.isArray(upgradeOrder)) throw new Error('升级顺序格式不正确');
   if (upgradeEnabled && typeof planRoomUpgrades !== 'function') throw new Error('自动升级脚本未加载，请重新打开扩展面板');
   if (craftOutfitsEnabled && !upgradeEnabled) throw new Error('自动造服装需要同时开启自动升级');
+  // 布局改造会拆房间、调居民，脚本缺失时不能半途执行。
+  if (layoutEnabled && typeof shelterLayoutPlan !== 'function') throw new Error('布局改造脚本未加载，请重新打开扩展面板');
   const keys = ['str', 'per', 'end', 'cha', 'int', 'agi', 'lck'];
   if (targetEnabled) {
     if (typeof shelterTargetStatus !== 'function') throw new Error('目标建造脚本未加载，请重新打开扩展面板');
@@ -50,7 +52,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
   if (craftOutfitsEnabled && craftOutfitStat && craftOutfitStat !== 'auto' && !outfitStats.includes(craftOutfitStat)) throw new Error('自动造服装款式无效');
   if (dismissStatEnabled && !Object.hasOwn(statLabels, dismissStatKey)) throw new Error('请选择单项遣散的指定属性');
   if (dismissStatEnabled && (!Number.isInteger(dismissStat) || dismissStat < 1 || dismissStat > 10)) throw new Error('单项属性遣散阈值必须为 1–10 的整数');
-  const task = { running: true, cycleRunning: true, trainingOptions, parentReturns: previous?.parentReturns ?? [], stopRequested: false, intervalSeconds, rescueEnabled, rescueMode, rescueCount, recallEvents, dismissEnabled, dismissTotal, dismissStatEnabled, dismissStatKey, dismissStat, godEnabled, birthEnabled: Boolean(birthEnabled), questEnabled: Boolean(questEnabled), upgradeEnabled: Boolean(upgradeEnabled), upgradeDigEnabled: Boolean(upgradeDigEnabled), craftOutfitsEnabled: Boolean(craftOutfitsEnabled), craftMultiEnabled: Boolean(craftMultiEnabled), craftOutfitStat: craftOutfitStat === 'auto' || outfitStats.includes(craftOutfitStat) ? craftOutfitStat : '', targetEnabled: Boolean(targetEnabled), targetRoom: targetQueue[0]?.room ?? String(targetRoom || ''), targetCount: targetQueue[0]?.count ?? (Number(targetCount) || 0), targetStat: targetQueue[0]?.trainStat ?? (keys.includes(targetStat) ? targetStat : 'str'), targetQueue, targetIndex: 0, targetProgress: previous?.targetProgress ?? targetProgress ?? null, targetCompleted: false, targetResumeChecked: false, targetBlockedUntil: previous?.targetBlockedUntil ?? 0, targetBlockedReason: previous?.targetBlockedReason ?? '', upgradeOrder: typeof normalizeShelterUpgradeOrder === 'function' ? normalizeShelterUpgradeOrder(upgradeOrder) : [], upgradeBlocked: previous?.upgradeBlocked ?? {}, upgradingRooms: previous?.upgradingRooms ?? {}, craftBlocked: previous?.craftBlocked ?? {}, craftReturns: previous?.craftReturns ?? {}, lastDigFloor: previous?.lastDigFloor ?? null, logs: previous?.logs ?? [], message: '正在开启托管…', nextAt: null, pendingDispatch: previous?.pendingDispatch ?? {}, newcomers: previous?.newcomers ?? [], knownIds: previous?.knownIds ?? null, deployments: previous?.deployments ?? {}, autoParents: previous?.autoParents ?? [], autoAssigned: previous?.autoAssigned ?? [], autoPairs: previous?.autoPairs ?? [], pairAttempts: previous?.pairAttempts ?? {}, pairFailedUntil: previous?.pairFailedUntil ?? {}, recentEvictions: previous?.recentEvictions ?? {}, pairLogAt: previous?.pairLogAt ?? {}, evictCounts: previous?.evictCounts ?? {}, evictHoldUntil: previous?.evictHoldUntil ?? {}, recentMoves: previous?.recentMoves ?? {}, pendingWorkBlocked: previous?.pendingWorkBlocked ?? {}, pendingWorkDone: previous?.pendingWorkDone ?? {}, dormWorkHold: previous?.dormWorkHold ?? {}, reuniteAt: previous?.reuniteAt ?? {}, gateHold: previous?.gateHold ?? {}, questRetries: previous?.questRetries ?? {}, questWeek: previous?.questWeek ?? null, questDone: previous?.questDone ?? [], questStartBlocked: previous?.questStartBlocked ?? {}, questLogAt: previous?.questLogAt ?? {}, questDoneNotice: previous?.questDoneNotice ?? false };
+  const task = { running: true, cycleRunning: true, trainingOptions, parentReturns: previous?.parentReturns ?? [], stopRequested: false, intervalSeconds, rescueEnabled, rescueMode, rescueCount, recallEvents, dismissEnabled, dismissTotal, dismissStatEnabled, dismissStatKey, dismissStat, godEnabled, birthEnabled: Boolean(birthEnabled), questEnabled: Boolean(questEnabled), upgradeEnabled: Boolean(upgradeEnabled), upgradeDigEnabled: Boolean(upgradeDigEnabled), upgradeRoomEnabled: Boolean(upgradeRoomEnabled), craftOutfitsEnabled: Boolean(craftOutfitsEnabled), craftMultiEnabled: Boolean(craftMultiEnabled), craftOutfitStat: craftOutfitStat === 'auto' || outfitStats.includes(craftOutfitStat) ? craftOutfitStat : '', targetEnabled: Boolean(targetEnabled), targetRoom: targetQueue[0]?.room ?? String(targetRoom || ''), targetCount: targetQueue[0]?.count ?? (Number(targetCount) || 0), targetStat: targetQueue[0]?.trainStat ?? (keys.includes(targetStat) ? targetStat : 'str'), targetQueue, targetIndex: 0, targetProgress: previous?.targetProgress ?? targetProgress ?? null, targetCompleted: false, targetResumeChecked: false, targetBlockedUntil: previous?.targetBlockedUntil ?? 0, targetBlockedReason: previous?.targetBlockedReason ?? '', layoutEnabled: Boolean(layoutEnabled), layoutFloor: layoutEnabled ? (previous?.layoutFloor ?? null) : null, upgradeOrder: typeof normalizeShelterUpgradeOrder === 'function' ? normalizeShelterUpgradeOrder(upgradeOrder) : [], upgradeBlocked: previous?.upgradeBlocked ?? {}, upgradingRooms: previous?.upgradingRooms ?? {}, craftBlocked: previous?.craftBlocked ?? {}, craftReturns: previous?.craftReturns ?? {}, lastDigFloor: previous?.lastDigFloor ?? null, logs: previous?.logs ?? [], message: '正在开启托管…', nextAt: null, pendingDispatch: previous?.pendingDispatch ?? {}, newcomers: previous?.newcomers ?? [], knownIds: previous?.knownIds ?? null, deployments: previous?.deployments ?? {}, autoParents: previous?.autoParents ?? [], autoAssigned: previous?.autoAssigned ?? [], autoPairs: previous?.autoPairs ?? [], pairAttempts: previous?.pairAttempts ?? {}, pairFailedUntil: previous?.pairFailedUntil ?? {}, recentEvictions: previous?.recentEvictions ?? {}, pairLogAt: previous?.pairLogAt ?? {}, evictCounts: previous?.evictCounts ?? {}, evictHoldUntil: previous?.evictHoldUntil ?? {}, recentMoves: previous?.recentMoves ?? {}, pendingWorkBlocked: previous?.pendingWorkBlocked ?? {}, pendingWorkDone: previous?.pendingWorkDone ?? {}, dormWorkHold: previous?.dormWorkHold ?? {}, reuniteAt: previous?.reuniteAt ?? {}, gateHold: previous?.gateHold ?? {}, questRetries: previous?.questRetries ?? {}, questWeek: previous?.questWeek ?? null, questDone: previous?.questDone ?? [], questStartBlocked: previous?.questStartBlocked ?? {}, questLogAt: previous?.questLogAt ?? {}, questDoneNotice: previous?.questDoneNotice ?? false };
   // 游戏每 10 分钟结算一次感情，临时配对至少要撑过一次结算；2 分钟太短，
   // 服务端换房后扩展会提前放弃，随后又把两人搬回宿舍，造成来回切换。
   const pairGraceMs = 12 * 60000;
@@ -104,6 +106,10 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
   let logTimer = 0;
   let logWrite = Promise.resolve();
   let logGeneration = 0;
+  // 本机时钟与服务器的偏差（服务器时间 - 本机时间）。
+  let serverOffset = 0;
+  let serverOffsetReady = false;
+  const serverNow = () => Date.now() + serverOffset;
   const flushLogs = () => {
     logTimer = 0;
     if (!logBuffer.length || !logStorage) return;
@@ -152,6 +158,21 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     }
     if (!saved) {
       try { globalThis.window?.postMessage({ src: 'fengbao-shelter-log', type: 'target-progress', progress: progress || null }, globalThis.location?.origin ?? '*'); } catch {}
+    }
+  };
+  // 正在改造的楼层同时写入扩展存储；重启后接着改，不会把已拆到一半的楼层当成普通楼层。
+  const saveLayoutFloor = async floor => {
+    let saved = false;
+    if (logStorage) {
+      try {
+        if (floor != null) await logStorage.set({ shelterLayoutFloor: floor });
+        else if (typeof logStorage.remove === 'function') await logStorage.remove('shelterLayoutFloor');
+        else await logStorage.set({ shelterLayoutFloor: null });
+        saved = true;
+      } catch {}
+    }
+    if (!saved) {
+      try { globalThis.window?.postMessage({ src: 'fengbao-shelter-log', type: 'layout-floor', floor: floor ?? null }, globalThis.location?.origin ?? '*'); } catch {}
     }
   };
   // “暂无空位、原地等待”这类状态每 30 秒都会重复出现；按居民节流，
@@ -242,12 +263,18 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     for (let attempt = 1; attempt <= 3; attempt++) {
       if (stopped()) throw stopError();
       try {
+        const requestAt = Date.now();
         const response = await fetch('/api/shelter', { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(20000) });
         if (response.redirected || response.status === 401 || response.status === 403) throw fatal('登录已失效');
         if (!response.ok) throw new Error(`读取失败（HTTP ${response.status}）`);
         const data = await response.json().catch(() => { throw new Error('读取失败（返回内容无法解析）'); });
+        const responseAt = Date.now();
         assertView(data);
         if (data.switches?.frozen) throw new Error('避难所正在维护，稍后重试');
+        if (Number.isFinite(data.serverTime)) {
+          serverOffset = data.serverTime - (requestAt + responseAt) / 2;
+          serverOffsetReady = true;
+        }
         view = data;
         rememberIncidentBaseline();
         if (populationOptions.enabled) observePopulationIdle();
@@ -302,6 +329,8 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
         }
       }
       if (resident) {
+        // 布局改造允许一人开拆：值班居民可能在有事件的大厅待命，而游戏拆房只要求房间里的人调走。
+        const layoutMode = mode === 'layout';
         if (action.type === 'assign' && resident.roomId === action.roomId) return true;
         const source = view.state.rooms.find(room => room.id === resident.roomId);
         const record = mode === 'return' ? coordination.entries.find(entry => entry.residentId === resident.id) : null;
@@ -321,6 +350,8 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
         const reason = resident.locked ? '居民已锁定' : resident.giftOffer ? '居民正在赠送' :
           resident.deadAt !== null || resident.away !== null || resident.adultAt > view.serverTime ? '居民当前无法调动' :
           coordination.quests.has(resident.id) ? '本周任务小队' :
+          // 布局改造把冷却塔值班人调走时，来源事件不应阻止；目标是该冷却塔本身时也不按“用途变化”拒绝。
+          layoutMode && (action.requireRoom?.id === action.roomId || (source?.incident && !source.craft)) ? false :
           coordination.protectedIds.has(resident.id) && !record && !restoringIncident && !(mode === 'pair' && task.parentReturns.some(entry => entry.residentId === resident.id && entry.expectedRoomId === resident.roomId)) && !(mode === 'rescue' && task.incidentSnapshot?.some(entry => entry.residentId === resident.id && entry.expectedRoomId === resident.roomId)) ? '有配对或救援归岗记录' :
           sourceBlocked ? '来源房间正在处理事故或制作' :
           resident.roomId !== expectedRoom ? '居民岗位已变化' :
@@ -329,9 +360,12 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
         if (reason) { if (record) record.note = reason; logQuiet('guard:' + resident.id, '跳过「' + resident.name + '」：' + reason + '。'); return false; }
         if (action.type === 'assign' && action.roomId !== null) {
           const target = view.state.rooms.find(room => room.id === action.roomId);
-          const reasons = workforceRoomReasons(target, view.serverTime).filter(reason => mode !== 'rescue' || reason !== '事故处理中');
+          const reasons = workforceRoomReasons(target, view.serverTime)
+            .filter(reason => mode !== 'rescue' || reason !== '事故处理中')
+            .filter(reason => !(layoutMode && reason === '事故处理中'));
           if (target?.craft) reasons.push('正在制作');
           if (mode !== 'rescue' && mode !== 'incident-restore' && target && shelterRoomOccupancy(view, target.id, [], resident.id) >= target.width * 2) reasons.push('满员或已预留归岗名额');
+          if (action.requireRoom && (target?.id !== action.requireRoom.id || target?.type !== action.requireRoom.type)) reasons.push('目标房间已变化');
           if (record && target && (record.originalType !== target.type ||
               target.type === 'training' && record.originalTrainStat !== target.trainStat)) reasons.push('原房间用途已变化');
           if (reasons.length) {
@@ -362,14 +396,27 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
             coordination.protectedIds.has(owner.id) || blockingIncident(source) || source?.craft)) return false;
       }
     }
+    if (action.type === 'move_room') {
+      // 布局改造移动前重新读取楼层：目标层可能刚挖开或被别的操作占用。
+      await read();
+      if (stopped()) return false;
+      if (shelterLayoutMoveTarget(view, view.state.rooms.find(room => room.id === action.roomId)?.floor,
+        action.floor, view.state.rooms.find(room => room.id === action.roomId)?.col) === null) return false;
+    }
     if (action.type === 'build' || action.type === 'upgrade') {
       await read();
       if (stopped() || activeConstructionCount() >= shelterConstructionLimit(view)) return false;
       if (action.type === 'build') {
         if (action.room === 'sorter' && view.switches?.sorterBuild === false) return false;
         if (typeof shelterBuildUnlockReason === 'function' && shelterBuildUnlockReason(view, action.room)) return false;
-        if (shelterTargetFloorSpot(view, action.floor, action.room, action.trainStat) !== action.col ||
-            Number(view.state.resources?.scrap) < shelterTargetCost(view, action.room)) return false;
+        // 布局改造建冷却塔按“废料右侧空位”校验；普通目标建造一律按连续空位规则校验，
+        // 不能因为该层恰好是改造断点就把目标建造当成改造建造（否则会误调改造脚本）。
+        const layoutBuild = mode === 'layout' && action.room === 'cooling_tower';
+        const col = layoutBuild
+          ? shelterLayoutBuildSpot(view, action.floor, action.room)
+          : shelterTargetFloorSpot(view, action.floor, action.room, action.trainStat);
+        const cost = layoutBuild ? shelterLayoutTowerCost(view, 1) : shelterTargetCost(view, action.room);
+        if (col !== action.col || Number(view.state.resources?.scrap) < cost) return false;
       } else {
         const room = view.state.rooms.find(item => item.id === action.roomId);
         const reservedRooms = new Set(shelterCoordination(view).entries.map(entry => entry.originalRoomId));
@@ -1220,30 +1267,28 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
       }
     }
   }
-  // 生产岗位：先补电力、食物、净水缺口，正收益时优先零件工坊（不能把废料吃成负数），
-  // 再废料回收站、医务室，最后电台。
+  // 生产岗位：先补电力、食物、净水缺口（产出为负且库存偏低），废料还没堆满时接着补废料回收站，
+  // 再零件工坊（不能把废料吃成负数）、医务室，最后电台。富余的电力、食物、净水不再无条件补人。
   function chooseProductionRoom(resident) {
     const model = workforceModel(view);
     // 与游戏调动校验一致：房间内未倒下的成人占位（外出居民的岗位也保留）。
     const occupied = roomId => shelterRoomOccupancy(view, roomId);
     const rooms = model.rooms.filter(room => room.type !== 'training' && occupied(room.id) < room.width * 2);
-    const net = model.net();
-    const deficits = ['power', 'food', 'water'].filter(key => net[key] < 0).sort((left, right) => net[left] - net[right]);
-    const order = [...deficits, 'parts', 'scrap', 'stimpak'];
+    const deficits = workforceDeficits(view, model.net());
+    const scrapCapacity = workforceStorageCapacity(view, 'scrap');
+    const scrapLow = scrapCapacity === null || (Number(view.state.resources?.scrap) || 0) < scrapCapacity;
+    const order = [...deficits, ...(scrapLow ? ['scrap'] : []), 'parts', ...(scrapLow ? [] : ['scrap']), 'stimpak'];
     for (const resource of order) {
-      const options = rooms.filter(room => model.types[room.type]?.resource === resource)
+      // 废料堆满后废料回收站不再安排人手；空出来的人去工坊、医务室或健身房。
+      const options = rooms.filter(room => model.types[room.type]?.resource === resource && (resource !== 'scrap' || scrapLow))
         .map(room => ({ room, net: model.net([{ residentId: resident.id, roomId: room.id }]) }))
         .filter(item => resource !== 'parts' || item.net.scrap >= 0)
         .sort((left, right) => right.room.level - left.room.level || right.room.width - left.room.width ||
           left.room.floor - right.room.floor || left.room.id - right.room.id);
       if (options.length) return options[0].room;
     }
-    // 没有缺口且零件工坊、废料回收站、医务室、电台都满员时，把空闲居民补进电力、
-    // 食物、净水等还有空位的生产房间，避免资源库存长期不满却有人留在门外。
-    const spare = rooms.filter(room => room.type !== 'radio')
-      .sort((left, right) => right.level - left.level || right.width - left.width ||
-        left.floor - right.floor || left.id - right.id);
-    if (spare.length) return spare[0];
+    // 没有缺口、废料也堆满且零件工坊、医务室、电台都满员时，把空闲居民放到门外休息区；
+    // 不再把发电站、餐厅、净水站等富余岗位硬塞满。
     return rooms.filter(room => room.type === 'radio')
       .sort((left, right) => right.level - left.level || left.floor - right.floor || left.id - right.id)[0] ?? null;
   }
@@ -1260,7 +1305,8 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
       }
     }
     const net = workforceModel(view).net();
-    const deficits = ['power', 'food', 'water'].filter(key => net[key] < 0);
+    // 与选岗一致：只有产出为负且库存偏低才算缺口；库存充裕时不再反复提示“请手动安排”。
+    const deficits = workforceDeficits(view, net);
     if (!deficits.length) task.deficitNotice = null;
     else {
       const labels = { power: '电力', food: '食物', water: '净水' };
@@ -1308,8 +1354,16 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     return Math.max(0, 20 + 10 * storage - stored - pending);
   }
 
+  // 废料还没堆满时不从废料回收站借人，先让废料产满。
+  function scrapNotFull() {
+    if (typeof shelterLayoutScrapCapacity !== 'function') return false;
+    const capacity = shelterLayoutScrapCapacity(view.state, view.serverTime);
+    return capacity > 0 && (Number(view.state.resources?.scrap) || 0) < capacity;
+  }
+
   // 给空工坊开工的居民：优先待岗居民，其次服装工坊现有居民；
   // 都没有时从废料回收站临时借一名，记录原房间，开工后立即送回。
+  // 废料还没堆满时不从废料回收站借人，避免影响废料产出。
   // 制作开始后居民可以离开，所以同一个居民能依次开多间工坊。
   function craftStarter() {
     const excluded = protectedIds();
@@ -1333,6 +1387,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
         (Number(right.stats?.cha) || 0) - (Number(left.stats?.cha) || 0) || left.id - right.id;
     })[0];
     if (tailorResident) return { resident: tailorResident, returnRoomId: null };
+    if (scrapNotFull()) return null;
     // 借调废料回收站居民：优先不影响多人房间，并选耐力较低者，减少临时停产损失。
     const scrapResidents = [];
     for (const room of view.state.rooms) {
@@ -1466,14 +1521,20 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     const cost = outfitCraftCost(tier, Boolean(craftStat));
     const scrap = Number(view.state.resources?.scrap) || 0;
     const parts = Number(view.state.resources?.parts) || 0;
-    if (scrap < cost.scrap || parts < cost.parts) {
-      logQuiet(`craft:resource:${tier}`, `自动造服装：${outfitCraftExpectText(tier, craftStat)}需 ${cost.scrap} 废料、${cost.parts} 零件，当前 ${Math.floor(scrap)} 废料、${Math.floor(parts)} 零件，等待资源。`, 30 * 60000);
-      return;
-    }
     // 空工坊先借一名居民开工；借调记录在开始前写入，异常中断后下一轮仍会送回。
+    // 先判断居民再判断资源：废料没堆满时不能从废料回收站借人，优先给出这个原因。
     const starter = adultsIn(room.id).length ? null : craftStarter();
     if (!adultsIn(room.id).length && !starter) {
-      logQuiet(`craft:resident:${tier}`, '自动造服装：有空工坊，但没有可调用的待岗居民、服装工坊居民或废料回收站居民，等待居民空闲。', 30 * 60000);
+      if (scrapNotFull() && typeof shelterLayoutScrapCapacity === 'function') {
+        // 空工坊、没人可借时给出废料实际数，便于核对是否已经堆满。
+        const capacity = shelterLayoutScrapCapacity(view.state, view.serverTime);
+        logQuiet(`craft:scrap-not-full:${tier}`, `自动造服装：废料还没堆满（${Math.floor(scrap)}/${capacity}），暂不从废料回收站借人，先等待废料产满。`, 30 * 60000);
+      } else logQuiet(`craft:resident:${tier}`, '自动造服装：有空工坊，但没有可调用的待岗居民、服装工坊居民或废料回收站居民，等待居民空闲。', 30 * 60000);
+      return;
+    }
+    if (scrap < cost.scrap || parts < cost.parts) {
+      if (starter?.returnRoomId != null) await returnCraftBorrow(starter.resident.id, starter.returnRoomId);
+      logQuiet(`craft:resource:${tier}`, `自动造服装：${outfitCraftExpectText(tier, craftStat)}需 ${cost.scrap} 废料、${cost.parts} 零件，当前 ${Math.floor(scrap)} 废料、${Math.floor(parts)} 零件，等待资源。`, 30 * 60000);
       return;
     }
     if (starter?.returnRoomId != null) task.craftReturns[starter.resident.id] = starter.returnRoomId;
@@ -1584,6 +1645,14 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     let starterId = starter?.resident.id ?? null;
     let starterReturnRoomId = starter?.returnRoomId ?? null;
     let started = 0, skippedForResident = false;
+    // 先判断开工居民再判断资源：废料没堆满时不能从废料回收站借人，优先给出这个原因。
+    const firstCost = outfitCraftCost(tier, Boolean(auto ? remaining[0] : fixedStat));
+    const currentScrap = Number(view.state.resources?.scrap) || 0;
+    if (starterId == null && candidates.some(room => adultsIn(room.id).length === 0) &&
+        currentScrap < firstCost.scrap && scrapNotFull() && typeof shelterLayoutScrapCapacity === 'function') {
+      logQuiet(`craft:scrap-not-full:${tier}`, `自动造服装：废料还没堆满（${Math.floor(currentScrap)}/${shelterLayoutScrapCapacity(view.state, view.serverTime)}），暂不从废料回收站借人，先等待废料产满。`, 30 * 60000);
+      return;
+    }
     for (const room of candidates) {
       if (stopped()) return;
       // 自动定向已覆盖该档全部缺口时停止，不额外开工随机制作。
@@ -1682,7 +1751,10 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
       }
     }
     if (skippedForResident) {
-      logQuiet(`craft:resident:${tier}`, '自动造服装：有空工坊，但没有可调用的待岗居民、服装工坊居民或废料回收站居民，等待居民空闲。', 30 * 60000);
+      if (scrapNotFull() && typeof shelterLayoutScrapCapacity === 'function') {
+        const capacity = shelterLayoutScrapCapacity(view.state, view.serverTime);
+        logQuiet(`craft:scrap-not-full:${tier}`, `自动造服装：废料还没堆满（${Math.floor(Number(view.state.resources?.scrap) || 0)}/${capacity}），暂不从废料回收站借人，先等待废料产满。`, 30 * 60000);
+      } else logQuiet(`craft:resident:${tier}`, '自动造服装：有空工坊，但没有可调用的待岗居民、服装工坊居民或废料回收站居民，等待居民空闲。', 30 * 60000);
     }
   }
 
@@ -1893,6 +1965,303 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     }
     return true;
   }
+  // 布局改造：把整层 6 格废料回收站改成 3 格废料 + 3 格地热冷却塔。
+  // 冷却塔只搬不建：从别处闲置（塔和同层岗位都没人）的楼层搬整间塔过来，搬不满时右侧留空。
+  // 每轮从最上面一层未改造的废料层开始，逐层改完；同一时刻只改一层，便于等待施工位。
+  // 改造中的楼层记在 task.layoutFloor 并写入存储，重启后从断点继续。
+  // 不做任何操作、需要等待时返回 true；没有可改造的楼层返回 false，交回普通升级。
+  async function autoLayout() {
+    if (!task.layoutEnabled) return false;
+    if (typeof shelterLayoutPlan !== 'function') throw new Error('布局改造脚本未加载，请重新打开扩展面板');
+    // 停在改造中途：重新核验那层；不符合改造形态就放弃，按普通楼层重新挑选。
+    if (task.layoutFloor != null) {
+      const plan = shelterLayoutPlan(view, task.layoutFloor);
+      if (plan.action !== 'abort') return true;
+      logQuiet('layout:abort', `布局改造：第 ${task.layoutFloor} 层已不符合改造形态（${plan.reason}），停止这一层，重新挑选楼层。`, 5 * 60000);
+      task.layoutFloor = null;
+      await saveLayoutFloor(null);
+    }
+    // 从最上层开始找整层 6 格废料的楼层；同一轮只开始一层。
+    let sawBlocked = false;
+    for (let floor = Number(view.state.depth); floor >= 1; floor--) {
+      const plan = shelterLayoutPlan(view, floor);
+      if (!['split', 'clear', 'demolish'].includes(plan.action)) continue;
+      const info = shelterLayoutFloorInfo(view, floor);
+      if (!info || info.scrapWidth !== 6) continue;
+      const reason = shelterLayoutStartReason(view, floor);
+      if (reason) {
+        logQuiet(`layout:start:${floor}:${reason}`, `布局改造：第 ${floor} 层暂不开始改造，${reason}。`, 30 * 60000);
+        sawBlocked = true;
+        continue;
+      }
+      task.layoutFloor = floor;
+      await saveLayoutFloor(floor);
+      log(`布局改造：从第 ${floor} 层开始，把 6 格废料回收站改成 3 格废料，并用别处闲置的冷却塔补右侧；先调走右侧居民、拆成单格，再拆掉右侧 3 格、把左侧 3 格恢复成整间，最后搬塔进右侧空位。`);
+      return true;
+    }
+    if (sawBlocked) return true;
+    if (!quietLogAt.has('layout:done')) log('布局改造：没有需要改造的 6 格废料层，改为补齐冷却塔值班。');
+    return false;
+  }
+  // 执行一次闲置冷却塔搬运：只搬别处整间闲置塔，放到本层末尾并开启自动合并。
+  // 搬动保留房间、等级和投入，不花废料也不占施工位。成功返回 true。
+  async function moveIdleTower(plan, floor) {
+    const towerLabel = `第 ${plan.sourceFloor} 层 ${Number(plan.room.width) || 1} 格闲置冷却塔（房间 ${plan.room.id}）`;
+    if (!await act({ type: 'move_room', roomId: plan.room.id, floor, beforeRoomId: null, autoMerge: true }, 'layout')) {
+      logQuiet('layout:move-tower-blocked', `布局改造：${towerLabel}暂时不能搬到第 ${floor} 层，下一轮再试。`, 10 * 60000);
+      return false;
+    }
+    log(`布局改造：把${towerLabel}搬到第 ${floor} 层右侧（原样保留，不新建）。`);
+    return true;
+  }
+  // 执行一次闲置冷却塔处理：整间放得下就直接搬；比右侧空位宽就先拆成单格，
+  // 下一轮再按单格搬需要的格数。搬塔和拆塔都不占施工位。
+  async function applyIdleTowerStep(plan, floor) {
+    if (plan.action !== 'split-tower') return moveIdleTower(plan, floor);
+    const width = Number(plan.room.width) || 1;
+    if (!await act({ type: 'split_room', roomId: plan.room.id }, 'layout')) {
+      logQuiet('layout:split-tower-blocked', `布局改造：第 ${plan.sourceFloor} 层 ${width} 格闲置冷却塔暂时无法拆分，下一轮再试。`, 10 * 60000);
+      return false;
+    }
+    log(`布局改造：第 ${plan.sourceFloor} 层 ${width} 格闲置冷却塔（房间 ${plan.room.id}）比右侧空位宽，先拆成单格，下一轮再搬需要的格数。`);
+    return true;
+  }
+  async function autoLayoutProgress() {
+    const floor = task.layoutFloor;
+    if (!task.layoutEnabled || floor == null) return false;
+    const label = room => `${Number(room.width) || 1} 格废料回收站（房间 ${room.id}）`;
+    const slotsFull = () => activeConstructionCount() >= shelterConstructionLimit(view);
+    const slotsWait = () => logQuiet(`layout:slots:${floor}`,
+      `布局改造：${shelterConstructionLimit(view)} 个施工位都被占用（${constructionText() || '未知'}），等空出一个再继续第 ${floor} 层。`, 10 * 60000);
+    const plan = shelterLayoutPlan(view, floor);
+    if (plan.action === 'wait') return true;
+    if (plan.action === 'abort') {
+      logQuiet('layout:abort', `布局改造：第 ${floor} 层已不符合改造形态（${plan.reason}），停止这一层，重新挑选楼层。`, 5 * 60000);
+      task.layoutFloor = null;
+      await saveLayoutFloor(null);
+      return true;
+    }
+    try {
+      if (plan.action === 'done') {
+        if (plan.partial) {
+          log(`布局改造：第 ${floor} 层改成 3 格废料，右侧${plan.towerWidth ? `搬入 ${plan.towerWidth} 格闲置冷却塔` : '暂时留空'}；别处没有可再搬的闲置冷却塔，不再新建。`);
+        } else {
+          log(`布局改造：第 ${floor} 层改造完成，3 格废料 + ${plan.towerWidth} 格冷却塔（搬用闲置塔，未新建）。`);
+        }
+        task.layoutFloor = null;
+        await saveLayoutFloor(null);
+        return true;
+      }
+      // 拆分、拆除占施工位；搬冷却塔不占。满位时等空出一个再继续，不清空正在改造的楼层。
+      if (plan.action === 'split' || plan.action === 'demolish') {
+        if (slotsFull()) { slotsWait(); return true; }
+      }
+      if (plan.action === 'split') {
+        if (!await act({ type: 'split_room', roomId: plan.room.id }, 'layout')) {
+          logQuiet('layout:split-blocked', `布局改造：第 ${floor} 层暂时无法拆分，下一轮再试。`, 10 * 60000);
+          return true;
+        }
+        log(`布局改造：第 ${floor} 层 ${label(plan.room)}拆成单格。`);
+        return true;
+      }
+      if (plan.action === 'clear') {
+        // 调走的居民先去右侧以外的同层废料格空位；没有空位就先到门外，下次安排会再补回岗位。
+        const scrapRooms = plan.rooms;
+        const assignments = [];
+        for (const resident of plan.residents) {
+          const destination = scrapRooms.find(room => shelterRoomOccupancy(view, room.id, assignments) < room.width * 2);
+          assignments.push({ resident, roomId: destination ? destination.id : null });
+        }
+        for (const { resident, roomId } of assignments) {
+          if (!await act({ type: 'assign', residentId: resident.id, roomId,
+            expectedRoom: resident.roomId }, 'layout')) {
+            logQuiet('layout:clear-blocked', `布局改造：第 ${floor} 层右侧居民暂时无法调走，下一轮再试。`, 10 * 60000);
+            return true;
+          }
+          log(`布局改造：${resident.name}#${resident.id} 从第 ${floor} 层右侧调${roomId == null ? '到门外' : `到同层废料回收站（房间 ${roomId}）`}。`);
+        }
+        return true;
+      }
+      if (plan.action === 'move') {
+        // 游戏 move_room：放到目标层末尾（beforeRoomId 为空），并开启目标层自动合并，
+        // 让搬过去的废料单格与相邻同级同类废料合成一间；人员、投入保留，不拆废料房。
+        if (!await act({ type: 'move_room', roomId: plan.room.id, floor: plan.floor, beforeRoomId: null, autoMerge: true }, 'layout')) {
+          logQuiet('layout:move-blocked', `布局改造：第 ${floor} 层最右侧 ${label(plan.room)}暂时不能移到第 ${plan.floor} 层，下一轮再试。`, 10 * 60000);
+          return true;
+        }
+        log(`布局改造：第 ${floor} 层最右侧 ${label(plan.room)}移到第 ${plan.floor} 层（原样保留，不拆房）。`);
+        return true;
+      }
+      if (plan.action === 'move-tower' || plan.action === 'split-tower') {
+        await applyIdleTowerStep(plan, floor);
+        return true;
+      }
+      if (plan.action === 'demolish') {
+        const room = plan.room;
+        const refund = { scrap: Math.floor(Math.max(30, Math.round(120 * room.width * room.level)) / 2),
+          parts: Math.floor(Math.max(1, Math.round(3 * room.width * room.level)) / 2) };
+        if (!await act({ type: 'demolish', roomId: room.id }, 'layout')) {
+          logQuiet('layout:demolish-blocked', `布局改造：第 ${floor} 层最右侧 ${label(room)}暂时不能拆，下一轮再试。`, 10 * 60000);
+          return true;
+        }
+        log(`布局改造：第 ${floor} 层拆掉最右侧 ${label(room)}，退还一半投入（约 ${refund.scrap} 废料、${refund.parts} 零件）。`);
+        return true;
+      }
+      if (plan.action === 'merge') {
+        // 与游戏房间页“恢复自动合并”一致：关闭该格的独立状态，相邻开启自动合并的同型同级格会并回来。
+        if (!await act({ type: 'auto_merge', roomId: plan.room.id }, 'layout')) {
+          logQuiet('layout:merge-blocked', `布局改造：第 ${floor} 层暂时无法恢复自动合并，下一轮再试。`, 10 * 60000);
+          return true;
+        }
+        log(`布局改造：第 ${floor} 层恢复 ${label(plan.room)}的自动合并，让分离的废料格并回整间。`);
+        return true;
+      }
+      if (plan.action === 'full') {
+        logQuiet(`layout:full:${floor}`, `布局改造：第 ${floor} 层继续拆除会让废料上限降到 ${plan.cap}，请先消耗废料再拆。`, 30 * 60000);
+        return true;
+      }
+      if (plan.action === 'staff') {
+        // 只从门外待岗居民里补值班：不从同层废料回收站或其他生产岗位调人。
+        // 冷却塔加成是乘在同层生产上的；把废料房的人搬到塔上，等于把乘数加在 0 产出上。
+        const tower = plan.towerRooms.find(room => Number(room.col) === 5) ?? plan.towerRooms[0];
+        const blocked = protectedIds();
+        const resident = view.state.residents.filter(resident => resident.roomId === null &&
+          resident.away === null && resident.deadAt === null && resident.adultAt <= view.serverTime &&
+          !resident.locked && !resident.giftOffer && !blocked.has(resident.id) &&
+          !incidentsBlockAutomation())
+          .sort((left, right) => right.stats.end - left.stats.end || left.id - right.id)[0];
+        if (!resident) {
+          // 不为了值班掏空废料回收站：先完成这一层，等门外出现待岗居民再补值班。
+          task.layoutFloor = null;
+          await saveLayoutFloor(null);
+          log(`布局改造：第 ${floor} 层冷却塔已就位，但门外没有待岗居民值班（不占废料回收站的人手）；先完成这一层，出现待岗后自动补值班。`);
+          return true;
+        }
+        if (!await act({ type: 'assign', residentId: resident.id, roomId: tower.id,
+          expectedRoom: resident.roomId, requireRoom: { id: tower.id, type: 'cooling_tower' } }, 'layout')) {
+          logQuiet('layout:staff-blocked', `布局改造：第 ${floor} 层冷却塔值班安排暂时失败，下一轮再试。`, 10 * 60000);
+          return true;
+        }
+        task.recentMoves[resident.id] = view.serverTime;
+        log(`布局改造：${resident.name}#${resident.id} 从门外到第 ${floor} 层冷却塔值班（房间 ${tower.id}），同层废料回收站 +24%。`);
+        return true;
+      }
+    } catch (error) {
+      if (error.fatal || error.stopped) throw error;
+      logQuiet(`layout:error:${floor}`, `布局改造：第 ${floor} 层操作失败：${error.message}，下一轮再试。`, 5 * 60000);
+      try { await read(); } catch (readError) { if (readError.fatal || readError.stopped) throw readError; }
+    }
+    return true;
+  }
+  // 冷却塔值班补齐：已有 3 格冷却塔但没人值班时补人。
+  // 多间塔（等级不同不会合并）每间都要有人，格数加成才会全部生效；每轮最多补一层。
+  // 只调门外待岗居民，不从废料回收站或其他生产岗位调人，避免塔值班把生产人手掏空。
+  // 只补不拆，供冷却塔不是由布局改造搬来的楼层使用；不打断正在改造的楼层。
+  async function autoStaffTowers() {
+    const blocked = protectedIds();
+    const eligible = resident => resident.roomId === null && resident.away === null && resident.deadAt === null &&
+      resident.adultAt <= view.serverTime && !resident.locked && !resident.giftOffer &&
+      !blocked.has(resident.id) && !incidentsBlockAutomation();
+    // 先修病态楼层：整层 3 格废料没人干活、同层人却都在冷却塔里。
+    // 塔加成乘在 0 产出上仍然是 0，先把塔里的人调回废料回收站，恢复产出。
+    for (const room of view.state.rooms.filter(item => item.type === shelterLayoutScrapType)) {
+      const info = shelterLayoutFloorInfo(view, room.floor);
+      if (!info || info.busy.length || info.other.length) continue;
+      if (info.scrapWidth < 2 || info.towerWidth < 3) continue;
+      const present = resident => resident.away === null && resident.deadAt === null &&
+        Number(resident.adultAt) <= view.serverTime;
+      const scrapIds = new Set(info.scrapRooms.map(item => item.id));
+      if (view.state.residents.some(resident => present(resident) && scrapIds.has(resident.roomId))) continue;
+      const towerIds = new Set(info.towerRooms.map(item => item.id));
+      // 外出居民仍占着废料房的岗位名额，补人时要扣掉，避免提交后被服务器拒绝。
+      const occupied = view.state.residents.filter(resident => scrapIds.has(resident.roomId) &&
+        resident.deadAt === null && Number(resident.adultAt) <= view.serverTime).length;
+      const slots = info.scrapRooms.reduce((sum, item) => sum + Math.max(1, Number(item.width) || 1) * 2, 0) - occupied;
+      if (slots <= 0) continue;
+      const residentIds = view.state.residents.filter(resident => present(resident) &&
+        towerIds.has(resident.roomId) && !resident.locked && !resident.giftOffer &&
+        !blocked.has(resident.id) && !incidentsBlockAutomation())
+        .sort((left, right) => right.stats.end - left.stats.end || left.id - right.id)
+        .slice(0, slots).map(resident => resident.id);
+      if (!residentIds.length) continue;
+      const target = info.scrapRooms.find(item => !item.unpowered);
+      if (!target) continue;
+      for (const residentId of residentIds) {
+        const resident = view.state.residents.find(item => item.id === residentId);
+        if (!await act({ type: 'assign', residentId, roomId: target.id,
+          expectedRoom: resident.roomId, requireRoom: { id: target.id, type: shelterLayoutScrapType } }, 'layout')) return;
+        task.recentMoves[residentId] = view.serverTime;
+        log(`布局改造：第 ${info.floor} 层废料回收站没人干活、塔加成没有产出可加；把 ${resident.name}#${resident.id} 从冷却塔调回废料回收站（房间 ${target.id}）。`);
+      }
+      return;
+    }
+    // 并排的同等级空冷却塔先合并成一间：3 格塔只需要 1 人值班就能吃满 +24%，
+    // 分开成三间就要 3 个人。只合并空塔，不挪动值班居民。
+    for (const room of view.state.rooms.filter(item => item.type === 'cooling_tower')) {
+      const info = shelterLayoutFloorInfo(view, room.floor);
+      if (!info || info.busy.length || info.other.length) continue;
+      if (info.scrapWidth < 2 || info.towerWidth < 3 || info.towerRooms.length < 2) continue;
+      const level = Number(info.towerRooms[0].level);
+      if (!info.towerRooms.every(item => Number(item.level) === level)) continue;
+      if (info.towerRooms.some(item => shelterLayoutTowerStaffed(view, item))) continue;
+      const first = info.rooms.indexOf(info.towerRooms[0]);
+      const block = info.rooms.slice(first, first + info.towerRooms.length);
+      if (!block.every(item => item.type === 'cooling_tower')) continue;
+      const separate = info.towerRooms.find(item => item.separate === true);
+      if (!separate) continue;
+      if (!await act({ type: 'auto_merge', roomId: separate.id }, 'layout')) return;
+      log(`布局改造：第 ${info.floor} 层把并排的同级冷却塔（房间 ${separate.id}）恢复自动合并，合并后只需 1 人值班。`);
+      return;
+    }
+    for (const tower of view.state.rooms.filter(room => room.type === 'cooling_tower')) {
+      const info = shelterLayoutFloorInfo(view, tower.floor);
+      if (!info || info.towerWidth < 3 || info.busy.length) continue;
+      if (Number(info.scrapWidth) < 2) continue;
+      const target = [...info.towerRooms].sort((left, right) => Number(right.col) - Number(left.col))
+        .find(room => !shelterLayoutTowerStaffed(view, room));
+      if (!target) continue;
+      const resident = view.state.residents.filter(eligible)
+        .sort((left, right) => right.stats.end - left.stats.end || left.id - right.id)[0];
+      if (!resident) {
+        logQuiet('layout:staff-any', '布局改造：有 3 格废料层的冷却塔没人在值班，但门外没有待岗居民；不从废料回收站调人，等待有人待岗。', 30 * 60000);
+        return;
+      }
+      try {
+        if (!await act({ type: 'assign', residentId: resident.id, roomId: target.id,
+          expectedRoom: resident.roomId, requireRoom: { id: target.id, type: 'cooling_tower' } }, 'layout')) return;
+        task.recentMoves[resident.id] = view.serverTime;
+        log(`布局改造：${resident.name}#${resident.id} 从门外到第 ${tower.floor} 层冷却塔值班（房间 ${target.id}）。`);
+      } catch (error) {
+        if (error.fatal || error.stopped) throw error;
+        logQuiet('layout:staff-any-error', `布局改造：冷却塔值班安排失败：${error.message}，稍后再试。`, 10 * 60000);
+      }
+      return;
+    }
+  }
+  // 3 格废料层右侧还没搬满冷却塔时，等别处有空闲塔再补搬；每轮最多搬一间。
+  // 只处理已经合并成整间的 3 格废料层，避免把别的楼层改造到一半的废料格也当成目标。
+  async function autoTopUpTowers() {
+    for (let floor = Number(view.state.depth); floor >= 1; floor--) {
+      const info = shelterLayoutFloorInfo(view, floor);
+      if (!info || info.busy.length) continue;
+      if (info.scrapWidth !== 3 || info.towerWidth >= 3) continue;
+      const plan = shelterLayoutPlan(view, floor);
+      if (plan.action !== 'move-tower' && plan.action !== 'split-tower') continue;
+      await applyIdleTowerStep(plan, floor);
+      return;
+    }
+  }
+  // 布局改造日常检查：有正在改造的楼层就推进它；否则开始新一层，或补齐已有冷却塔的值班。
+  async function autoLayoutCycle() {
+    if (!task.layoutEnabled) return false;
+    if (typeof shelterLayoutPlan !== 'function') throw new Error('布局改造脚本未加载，请重新打开扩展面板');
+    if (task.layoutFloor != null) return autoLayoutProgress();
+    await autoLayout();
+    if (stopped() || task.layoutFloor != null) return true;
+    await autoTopUpTowers();
+    await autoStaffTowers();
+    return true;
+  }
   // 目标队列未完成时，即使调用方传入的 targetActive 失真，也不开始普通房间升级。
   function targetIncomplete() {
     if (!task.targetEnabled || task.targetCompleted) return false;
@@ -1962,11 +2331,17 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
       await autoCraftOutfits();
       if (stopped()) return;
     }
+    // 房间升级子开关关闭时只停房间升级，挖层和造服装照常进行。
+    if (!task.upgradeRoomEnabled) return;
     const targetPending = targetIncomplete();
     if (targetActive || targetPending) {
       if (targetPending) logQuiet('upgrade:target-wait',
         `自动升级：目标建造未完成，暂停普通升级（当前施工位：${constructionText() || '等待施工'}）。`,
         30 * 60000);
+      return;
+    }
+    if (task.layoutEnabled && task.layoutFloor != null) {
+      logQuiet('upgrade:layout-wait', `自动升级：第 ${task.layoutFloor} 层布局改造进行中，暂停普通升级。`, 30 * 60000);
       return;
     }
     // 深度不足 10 层有 2 个施工位，达到后有 3 个；挖层不占位。
@@ -2516,9 +2891,13 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
       }
     }
   }
-  // 门外待命区的归来居民：探险或本周任务结束回到门外、又不在“等待再次派出”名单时，
-  // 安排到生产岗位。电台新居民保持门外；仍在任务中的成员、正在配对/待产/冷却的居民不处理。
-  async function assignReturnedResidents() {
+  // 门外居民补岗：探险或本周任务结束回到门外、又不在“等待再次派出”名单时，安排到生产岗位。
+  // 电台新居民保持门外；仍在任务中的成员、正在配对/待产/冷却的居民不处理。
+  // 先补电粮水、废料、零件、治疗针等真实空位，岗位都满时才留在门外（之后由大门值守选人）。
+  // 造神或自动生育开启时执行；两者都关时门外居民仍可手动安排。
+  async function assignOutsideIdleJobs() {
+    if (!(godEnabled || task.birthEnabled)) return;
+    if (incidentsBlockAutomation()) return;
     const now = view.serverTime;
     // 人口已满时不再培养感情，门外居民可以安排生产岗位。
     const { full } = populationState();
@@ -2950,6 +3329,10 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     // 本周任务到家的领取和失败重试也要及时处理，不必等完整检查间隔。
     await handleWeeklyQuests();
     if (stopped()) return;
+    // 门外归来、适合生产的人先补真实空位，再让大门从剩下的人里选守卫，
+    // 避免有生产空位时空闲居民被放进大门。
+    await assignOutsideIdleJobs();
+    if (stopped()) return;
     // 大门空位不必等完整检查间隔：休息区出现合适居民时及时补齐，
     // gateHold 会避免同一居民被移出后马上放回。
     await assignGateGuards();
@@ -2979,7 +3362,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     }
     if (task.birthEnabled) await assignGrownChildren();
     if (stopped()) return;
-    if (task.birthEnabled) await assignReturnedResidents();
+    if (task.birthEnabled) await assignOutsideIdleJobs();
     if (stopped()) return;
     await upgradeRooms();
     if (stopped()) return;
@@ -2997,6 +3380,13 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
         } catch {}
       }
       if (task.targetProgress) await saveTargetProgress(task.targetProgress);
+      // 布局改造的断点也保存在扩展存储，开启时恢复。
+      if (task.layoutEnabled && logStorage && task.layoutFloor == null) {
+        try {
+          const stored = await logStorage.get('shelterLayoutFloor');
+          if (Number.isInteger(stored?.shelterLayoutFloor)) task.layoutFloor = stored.shelterLayoutFloor;
+        } catch {}
+      }
       let greeted = false, roundError = false, consecutiveErrors = 0;
       while (!stopped()) {
         if (globalThis.__fengbaoDormAssignment?.running || globalThis.__fengbaoWorkAssignment?.running || globalThis.__fengbaoEquipmentAssignment?.running || globalThis.__fengbaoResidentRename?.running) {
@@ -3020,7 +3410,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
             // 每次开启重新记录已有名单，停用期间到来的居民也不参与自动遣散。
             task.knownIds = view.state.residents.map(resident => resident.id);
             greeted = true;
-            log(`托管开启：每 ${intervalSeconds} 秒检查，废土 ${recallEvents} 次事件召回${task.birthEnabled ? '，自动生育已开启' : ''}${task.targetEnabled ? `，目标建造 ${task.targetQueue.map(item => `${item.count} 格${shelterUpgradeLabels[item.room] ?? item.room}`).join(' → ')}` : ''}。`);
+            log(`托管开启：每 ${intervalSeconds} 秒检查，废土 ${recallEvents} 次事件召回${task.birthEnabled ? '，自动生育已开启' : ''}${task.targetEnabled ? `，目标建造 ${task.targetQueue.map(item => `${item.count} 格${shelterUpgradeLabels[item.room] ?? item.room}`).join(' → ')}` : ''}${task.layoutEnabled ? '，布局改造（6 格废料 → 3 废料，右侧搬入闲置冷却塔）已开启' : ''}。`);
           }
           await act({ type: 'collect_all' });
           if (stopped()) break;
@@ -3086,7 +3476,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
             const attributesForJobs = ['str', 'per', 'end', 'cha', 'int', 'agi'];
             const maximum = Math.max(...attributesForJobs.map(key => resident.stats[key]));
             const available = model.rooms.filter(room => shelterRoomOccupancy(view, room.id) < room.width * 2);
-            const jobs = available.filter(room => room.type !== 'training' && resident.stats[model.types[room.type].stat] === maximum);
+            const jobs = available.filter(room => room.type !== 'training' && room.type !== 'cooling_tower' && resident.stats[model.types[room.type].stat] === maximum);
             if (jobs.some(room => room.type === 'workshop')) jobs.splice(0, jobs.length, ...jobs.filter(room => room.type !== 'medbay'));
             const training = available.filter(room => room.type === 'training' && workforceTrainingAllowed(resident, room, trainingOptions))
               .sort((left, right) => resident.stats[right.trainStat] - resident.stats[left.trainStat]);
@@ -3098,7 +3488,8 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
           }
           if (stopped()) break;
           const paused = () => incidentsBlockAutomation();
-          // 先补电力、食物、净水缺口，再考虑训练和造神转岗，保证资源不因训练抽人转负。
+          // 先补电力、食物、净水、废料、零件、治疗针等真实空缺，再考虑训练和造神转岗。
+          // 门外归来的可分配成人也先补这些空位，之后大门再从剩下的人里选守卫。
           if ((godEnabled || task.birthEnabled) && paused()) log('资源补缺：事件处理中，暂停居民调动。');
           else if (godEnabled || task.birthEnabled) await balanceResources();
           if (stopped()) break;
@@ -3120,6 +3511,9 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
               }
             }
           }
+          if (stopped()) break;
+          // 先给门外归来、有真实空位的人安排岗位；岗位都满了再轮到大门，门卫只拿剩下的空闲人。
+          await assignOutsideIdleJobs();
           if (stopped()) break;
           if ((godEnabled || task.birthEnabled) && paused()) log('大门值守：事件处理中，暂停居民调动。');
           else if (godEnabled || task.birthEnabled) await assignGateGuards();
@@ -3146,7 +3540,8 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
               if (stopped()) break;
               await assignGrownChildren();
               if (stopped()) break;
-              await assignReturnedResidents();
+              // 子代成年后可能先落进大门，这里再把门外待岗居民补进生产空位。
+              await assignOutsideIdleJobs();
             }
           }
           if (stopped()) break;
@@ -3163,6 +3558,9 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
           let targetActive = false;
           // 目标建造和普通升级都是施工操作，与居民调度、事件无关；有施工位和资源就继续。
           if (task.targetEnabled) targetActive = await autoBuildTarget();
+          if (stopped()) break;
+          // 布局改造同样占施工位；进行中或刚开始时暂停普通升级，避免互相抢位。
+          if (task.layoutEnabled) targetActive = await autoLayoutCycle() || targetActive;
           if (stopped()) break;
           if (task.upgradeEnabled) await autoUpgrade(targetActive);
           if (stopped()) break;
@@ -3230,7 +3628,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
         roundError = false;
         task.cycleRunning = false;
         // 成年子代、待产父母、练满训练项的居民和装备不必等完整间隔：等待期间每 30 秒快速检查一次。
-        // 只开自动周常或造神计划时也每 30 秒检查，及时编队出发、撤出练满的居民。
+        // 只开自动周常或造神计划时也每 30 秒检查，及时编队或转站。
         while (!stopped() && Date.now() < nextAt) {
           await wait(Math.min(task.birthEnabled || task.questEnabled || godEnabled || task.upgradeEnabled || task.targetEnabled || task.parentReturns.length || task.incidentSnapshot?.length || task.incidentRestore ? 30000 : intervalSeconds * 1000, nextAt - Date.now()));
           if (stopped()) break;
@@ -3250,6 +3648,8 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
             // 目标建造和普通升级都是施工操作，与居民调度、事件无关；有施工位和资源就继续。
             let targetActive = false;
             if (task.targetEnabled) targetActive = await autoBuildTarget();
+            if (stopped()) break;
+            if (task.layoutEnabled) targetActive = await autoLayoutCycle() || targetActive;
             if (stopped()) break;
             if (task.upgradeEnabled) await autoUpgrade(targetActive);
           } catch (error) {
