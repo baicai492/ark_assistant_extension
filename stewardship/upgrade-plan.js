@@ -112,8 +112,8 @@ function planRoomUpgrades(view, order, blockedIds = new Set()) {
       left.room.id - right.room.id);
 }
 
-function shelterUpgradeAffordable(candidates, resources) {
-  const scrap = Number(resources?.scrap) || 0;
+function shelterUpgradeAffordable(candidates, resources, reserveScrap = 0) {
+  const scrap = (Number(resources?.scrap) || 0) - (Number(reserveScrap) || 0);
   const parts = Number(resources?.parts) || 0;
   return candidates.find(({ cost }) => scrap >= cost.scrap && parts >= cost.parts) ?? null;
 }
@@ -123,4 +123,14 @@ function shelterDigCost(depth) {
   const value = Number(depth);
   if (!Number.isFinite(value) || value < 0) return null;
   return Math.ceil(120 * Math.pow(value + 1, 1.4));
+}
+
+// 开启“预留挖层废料”时，本层挖好后要花多少废料挖下一层：
+// 已挖开（depth 层）要留 depth+1 层的费用；正在挖 floor 层时，留 floor+1 层的费用。
+// 其他消耗废料的动作（房间升级、目标建造、造服装）不能把废料花到这笔预留以下。
+function shelterDigReserve(reserveEnabled, diggingEnabled, depth, digging = null) {
+  if (!reserveEnabled || !diggingEnabled) return 0;
+  const floor = digging && digging.floor !== null && digging.floor !== undefined ? Number(digging.floor) : Number(depth);
+  if (!Number.isFinite(floor)) return 0;
+  return shelterDigCost(floor) || 0;
 }

@@ -46,7 +46,7 @@ async function popup({ task = null, saved, stored = {}, hostError = false } = {}
     globalThis.__fengbaoShelterAuto = { running: true, intervalSeconds: args[0], recallEvents: args[1],
       dismissEnabled: args[2], dismissTotal: args[3], dismissStatEnabled: args[4], dismissStatKey: args[5], dismissStat: args[6],
       rescueCount: args[7], rescueEnabled: args[8], rescueMode: args[9], godEnabled: args[10], birthEnabled: args[11],
-      questEnabled: args[12], trainingOptions: args[13], upgradeEnabled: args[14], upgradeDigEnabled: args[15], upgradeOrder: args[16], craftOutfitsEnabled: args[17], craftMultiEnabled: args[24], craftOutfitStat: args[25], targetEnabled: args[18], targetRoom: args[19], targetCount: args[20], targetStat: args[21], targetQueue: args[26], populationOptions: args[22], targetProgress: args[23], layoutEnabled: args[27], upgradeRoomEnabled: args[28] ?? true, logs: [], parentReturns: [], message: '运行中' };
+      questEnabled: args[12], trainingOptions: args[13], upgradeEnabled: args[14], upgradeDigEnabled: args[15], upgradeOrder: args[16], craftOutfitsEnabled: args[17], craftMultiEnabled: args[24], craftOutfitStat: args[25], targetEnabled: args[18], targetRoom: args[19], targetCount: args[20], targetStat: args[21], targetQueue: args[26], populationOptions: args[22], targetProgress: args[23], layoutEnabled: args[27], upgradeRoomEnabled: args[28] ?? true, upgradeDigReserve: args[29] === true, logs: [], parentReturns: [], message: '运行中' };
   }`, page);
   const context = vm.createContext({
     structuredClone,
@@ -153,13 +153,16 @@ test('子菜单改名为自动建造升级，房间升级开关默认开启且�
   assert.equal(ui.elements.get('upgrade-room-enabled').checked, true);
   ui.elements.get('upgrade-room-enabled').checked = false;
   ui.elements.get('upgrade-dig-enabled').checked = true;
+  ui.elements.get('upgrade-dig-reserve').checked = true;
   ui.elements.get('upgrade-craft-enabled').checked = true;
   await ui.elements.get('upgrade-craft-enabled').emit('change');
   await ui.elements.get('settings').emit('submit');
   assert.equal(ui.page.selected[14], true);
   assert.equal(ui.page.selected[28], false);
+  assert.equal(ui.page.selected[29], true);
   const reopened = await popup({ stored: ui.store });
   assert.equal(reopened.elements.get('upgrade-room-enabled').checked, false);
+  assert.equal(reopened.elements.get('upgrade-dig-reserve').checked, true);
   // 运行中恢复任务状态：任务里的房间升级开关为 false 时回显为关闭，未记录时按开启处理。
   const runningOff = await popup({ task: { running: true, intervalSeconds: 600, recallEvents: 6, dismissTotal: 60,
     upgradeEnabled: true, upgradeRoomEnabled: false, upgradeDigEnabled: true, craftOutfitsEnabled: false,

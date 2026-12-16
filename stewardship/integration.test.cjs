@@ -160,7 +160,7 @@ async function run(initial, options = {}, hooks = {}) {
     options.training ?? {}, options.upgrade ?? false, options.dig ?? false, options.upgradeOrder ?? [], options.craft ?? false,
     options.target ?? false, options.targetRoom ?? '', options.targetCount ?? 0, options.targetStat ?? 'str', options.population ?? {},
     options.targetProgress ?? null, options.craftMulti ?? false, options.craftStat ?? '',
-    options.targetQueue ?? [], options.layout ?? false, options.upgradeRoom ?? true);
+    options.targetQueue ?? [], options.layout ?? false, options.upgradeRoom ?? true, options.digReserve ?? false);
   if (options.layoutFloor) context.__fengbaoShelterAuto.layoutFloor = options.layoutFloor;
   await settle();
   const task = context.__fengbaoShelterAuto;
@@ -653,6 +653,74 @@ test('关闭房间升级子开关后不升级房间，挖层和造服装仍照�
   assert.ok(!onlyCraft.actions.some(action => action.type === 'dig'));
   assert.ok(!onlyCraft.actions.some(action => action.type === 'upgrade'));
   await onlyCraft.stop();
+});
+
+
+test('预留挖下一层废料：没攒够下一层费用时不升级、不建造、不造服装', async () => {
+  const ctx = load();
+  // 深度 3 已挖好，挖第 4 层需 ceil(120×4^1.4)=836 废料。当前只有 600 废料：
+  // 打开预留后，升级发电站（1500）、目标建造发电站、造 6 档服装（3920）都不能花这笔钱。
+  assert.equal(ctx.shelterDigReserve(true, true, 3, null), 836);
+  assert.equal(ctx.shelterDigReserve(false, true, 3, null), 0);
+  assert.equal(ctx.shelterDigReserve(true, false, 3, null), 0);
+  const state = view([person(1, { roomId: 3 })], [
+    room(1, 'power'), room(2, 'scrap'), room(3, 'tailor', { level: 3 }),
+    room(4, 'elevator', { floor: 3, col: 1 }), room(5, 'elevator', { floor: 1, col: 1 }),
+  ], { depth: 3, resources: { scrap: 600, parts: 100 } });
+  const result = await run(state, { upgrade: true, dig: true, craft: true, digReserve: true,
+    target: true, targetQueue: [{ room: 'power', count: 1, trainStat: null }], upgradeOrder: ['power'] });
+  assert.equal(result.actions.filter(action => action.type === 'upgrade').length, 0, '没攒够下一层费用时不应升级');
+  assert.equal(result.actions.filter(action => action.type === 'craft').length, 0, '没攒够下一层费用时不应造服装');
+  await result.stop();
+  // 同状态只开目标建造：目标建造也不能把这笔废料花掉。
+  const buildState = view([], [room(1, 'elevator', { floor: 1, col: 1 }), room(2, 'power'), room(3, 'scrap')],
+    { depth: 3, resources: { scrap: 1000, parts: 100 } });
+  // 总废料 1000：预留 836 后只剩 164，目标建造下一格也要花这笔钱，所以这一格不应提交；
+  // 升级 1 级发电站需要 1500，更不够。
+  const building = await run(buildState, { upgrade: true, dig: true, digReserve: true,
+    target: true, targetQueue: [{ room: 'power', count: 1, trainStat: null }], upgradeOrder: ['power'] });
+  const spent = building.actions.filter(action => ['build', 'upgrade', 'craft'].includes(action.type));
+  assert.equal(spent.length, 0, '预留期间不应消耗废料去建造、升级或造服装');
+  await building.stop();
+});
+
+test('预留挖下一层废料：正在挖的层也预留下一层费用，挖好后正好接着挖', async () => {
+  const ctx = load();
+  // 正在挖第 3 层（digging.floor=3），挖完第 4 层需 836 废料；与深度 3 已挖好时的预算是同一笔钱。
+  assert.equal(ctx.shelterDigReserve(true, true, 2, { floor: 3 }), 836);
+  const state = view([person(1, { roomId: 3 })], [
+    room(1, 'power'), room(2, 'scrap'), room(3, 'tailor', { level: 3 }),
+  ], { depth: 2, resources: { scrap: 1000, parts: 100 }, digging: { floor: 3 } });
+  const result = await run(state, { upgrade: true, dig: true, craft: true, digReserve: true, upgradeOrder: ['power'] });
+  assert.equal(result.actions.filter(action => action.type === 'upgrade').length, 0, '正在挖层时升级会动预留');
+  assert.equal(result.actions.filter(action => action.type === 'craft').length, 0, '正在挖层时造服装会动预留');
+  await result.stop();
+  // 本层挖好（depth 3）、废料已备齐第 4 层（836），还多出 264：挖层优先，这一轮先挖下一层。
+  const ready = await run(view([person(1, { roomId: 3 })], [room(1, 'power'), room(2, 'scrap'),
+    room(3, 'tailor', { level: 3 }), room(4, 'elevator', { floor: 3, col: 1 })],
+  { depth: 3, resources: { scrap: 1100, parts: 100 } }),
+  { upgrade: true, dig: true, craft: true, digReserve: true, upgradeOrder: ['power'] });
+  assert.deepEqual(ready.actions.filter(action => ['dig', 'upgrade', 'craft'].includes(action.type)).map(action => action.type), ['dig']);
+  await ready.stop();
+  // 挖好后只剩 264，不够下一层；接下来非挖层轮次里，预留仍在（264 < 下一层 1266），升级和造服装继续停手。
+  const after = await run(view([person(1, { roomId: 3 })], [room(1, 'power'), room(2, 'scrap'),
+    room(3, 'tailor', { level: 3 }), room(4, 'elevator', { floor: 4, col: 1 })],
+  { depth: 4, resources: { scrap: 1000, parts: 100 } }),
+  { upgrade: true, dig: true, craft: true, digReserve: true, upgradeOrder: ['power'] });
+  // 第 4 层已挖好，第 5 层需 120×5^1.4=1141；当前 1000 不够，升级和造服装都必须停手（挖层尝试不超过一次）。
+  assert.equal(after.actions.filter(action => action.type === 'upgrade' || action.type === 'craft').length, 0,
+    '下一层费用没攒够时，预留仍要拦住升级和造服装');
+  assert.ok(after.actions.filter(action => action.type === 'dig').length <= 1, '挖层不会重复提交');
+  await after.stop();
+  // 正在挖第 3 层、当前废料 600 已够第 3 层费用（560），但下一层第 4 层要 836：
+  // 升级 1 级废料回收站（需 250）本可负担，但不能动这笔预留；造服装同样不能。
+  const diggingState = view([person(1, { roomId: 3 }), person(2, { roomId: 2 })], [
+    room(1, 'power'), room(2, 'scrap'), room(3, 'tailor', { level: 3 }),
+  ], { depth: 2, resources: { scrap: 600, parts: 100 }, digging: { floor: 3 } });
+  const digging = await run(diggingState, { upgrade: true, dig: true, craft: true, digReserve: true, upgradeOrder: ['scrap'] });
+  assert.equal(digging.actions.filter(action => action.type === 'upgrade' || action.type === 'craft').length, 0,
+    '正在挖层时，升级和造服装不能花掉下一层的预留');
+  await digging.stop();
 });
 
 test('自动升级包含垃圾分拣站和进阶建筑，进阶建筑默认排在最后', async () => {
