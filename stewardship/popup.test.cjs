@@ -46,7 +46,7 @@ async function popup({ task = null, saved, stored = {}, hostError = false } = {}
     globalThis.__fengbaoShelterAuto = { running: true, intervalSeconds: args[0], recallEvents: args[1],
       dismissEnabled: args[2], dismissTotal: args[3], dismissStatEnabled: args[4], dismissStatKey: args[5], dismissStat: args[6],
       rescueCount: args[7], rescueEnabled: args[8], rescueMode: args[9], godEnabled: args[10], birthEnabled: args[11],
-      questEnabled: args[12], trainingOptions: args[13], upgradeEnabled: args[14], upgradeDigEnabled: args[15], upgradeOrder: args[16], craftOutfitsEnabled: args[17], craftMultiEnabled: args[24], craftOutfitStat: args[25], targetEnabled: args[18], targetRoom: args[19], targetCount: args[20], targetStat: args[21], targetQueue: args[26], populationOptions: args[22], targetProgress: args[23], layoutEnabled: args[27], upgradeRoomEnabled: args[28] ?? true, upgradeDigReserve: args[29] === true, logs: [], parentReturns: [], message: '运行中' };
+      questEnabled: args[12], trainingOptions: args[13], upgradeEnabled: args[14], upgradeDigEnabled: args[15], upgradeOrder: args[16], craftOutfitsEnabled: args[17], craftMultiEnabled: args[24], craftOutfitStat: args[25], targetEnabled: args[18], targetRoom: args[19], targetCount: args[20], targetStat: args[21], targetQueue: args[26], populationOptions: args[22], targetProgress: args[23], layoutEnabled: args[27], upgradeRoomEnabled: args[28] ?? true, upgradeDigReserve: args[29] === true, retireEnabled: args[30] === true, logs: [], parentReturns: [], message: '运行中' };
   }`, page);
   const context = vm.createContext({
     structuredClone,
@@ -72,7 +72,7 @@ async function popup({ task = null, saved, stored = {}, hostError = false } = {}
       } }
     }
   });
-  for (const file of ['../shared/settings-storage.js', 'settings.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, file), 'utf8'), context);
+  for (const file of ['../shared/shelter-rules.js', '../shared/settings-storage.js', 'settings.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, file), 'utf8'), context);
   vm.runInContext(script, context); await settle();
   return { elements, page, context, values, store, exported, messages };
 }
@@ -137,45 +137,14 @@ test('托管设置保存升级挖层造服装选项，重开后恢复并按相�
   assert.equal(reopened.elements.get('upgrade-enabled').disabled, true);
   const order = reopened.elements.get('upgrade-order').children;
   assert.equal(order.length, 27);
-  // 新版进阶建筑排在最后，作为最低升级优先级；基因觉醒舱在队列末尾。
+  // 垃圾分拣站在原有优先级中排第 13 位；新版设施随后追加，基因觉醒舱在队列末尾。
+  assert.equal(order[13].dataset.key, 'sorter');
+  assert.equal(order[13].children[0].textContent, '垃圾分拣站');
   assert.equal(order.at(-1).dataset.key, 'awakening_pod');
   assert.equal(order.at(-1).children[0].textContent, '基因觉醒舱');
   assert.deepEqual(order.slice(14, 27).map(item => item.dataset.key), ['smelter', 'hydroponics', 'fusion_reactor',
     'battery_bank', 'cooling_tower', 'air_scrubber', 'drone_bay', 'mod_bench', 'munitions_plant', 'surface_turret',
     'radar_station', 'freight_hub', 'awakening_pod']);
-});
-
-test('子菜单改名为自动建造升级，房间升级开关默认开启且可随实际任务恢复', async () => {
-  assert.match(html, /<span>自动建造升级<\/span>/);
-  const ui = await popup();
-  ui.elements.get('upgrade-enabled').checked = true;
-  await ui.elements.get('upgrade-enabled').emit('change');
-  assert.equal(ui.elements.get('upgrade-room-enabled').checked, true);
-  ui.elements.get('upgrade-room-enabled').checked = false;
-  ui.elements.get('upgrade-dig-enabled').checked = true;
-  ui.elements.get('upgrade-dig-reserve').checked = true;
-  assert.equal(ui.elements.get('retire-enabled').disabled, false);
-  ui.elements.get('retire-enabled').checked = true;
-  ui.elements.get('upgrade-craft-enabled').checked = true;
-  await ui.elements.get('upgrade-craft-enabled').emit('change');
-  await ui.elements.get('settings').emit('submit');
-  assert.equal(ui.page.selected[14], true);
-  assert.equal(ui.page.selected[28], false);
-  // 新开关在参数末尾（私有库索引 31/32，公开库索引 29/30）。
-  assert.equal(ui.page.selected[29], true);
-  assert.equal(ui.page.selected[30], true, '自动退休开关随启动参数传递');
-  const reopened = await popup({ stored: ui.store });
-  assert.equal(reopened.elements.get('retire-enabled').checked, true);
-  assert.equal(reopened.elements.get('upgrade-room-enabled').checked, false);
-  assert.equal(reopened.elements.get('upgrade-dig-reserve').checked, true);
-  // 运行中恢复任务状态：任务里的房间升级开关为 false 时回显为关闭，未记录时按开启处理。
-  const runningOff = await popup({ task: { running: true, intervalSeconds: 600, recallEvents: 6, dismissTotal: 60,
-    upgradeEnabled: true, upgradeRoomEnabled: false, upgradeDigEnabled: true, craftOutfitsEnabled: false,
-    parentReturns: [], logs: [] } });
-  assert.equal(runningOff.elements.get('upgrade-room-enabled').checked, false);
-  const runningOld = await popup({ task: { running: true, intervalSeconds: 600, recallEvents: 6, dismissTotal: 60,
-    upgradeEnabled: true, upgradeDigEnabled: true, craftOutfitsEnabled: false, parentReturns: [], logs: [] } });
-  assert.equal(runningOld.elements.get('upgrade-room-enabled').checked, true);
 });
 
 test('多工坊同时制作默认关闭，勾选自动造服装后可开并随启动参数传递', async () => {

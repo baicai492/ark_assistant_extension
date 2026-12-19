@@ -57,6 +57,7 @@ async function popup({ task = null, busy = false, saved, url = 'https://game.ark
       } }
     }
   });
+  vm.runInContext(readFileSync(join(__dirname, '..', 'shared/shelter-rules.js'), 'utf8'), context);
   vm.runInContext(readFileSync(join(__dirname, 'room-planner.js'), 'utf8'), context);
   vm.runInContext(script, context);
   await settle();
@@ -78,7 +79,7 @@ test('面板默认关闭魅力幸运训练，保存并传递所选策略和训�
   assert.deepEqual(JSON.parse(ui.values.get(storageKey)), expected);
   await get('start').emit('click');
   assert.deepEqual(JSON.parse(JSON.stringify(ui.page.selected)), expected);
-  assert.deepEqual(Array.from(ui.injections.find(item => item.files).files), ['workforce/planner.js', 'workforce/runner.js']);
+  assert.deepEqual(Array.from(ui.injections.find(item => item.files).files), ['shared/shelter-rules.js', 'workforce/planner.js', 'workforce/runner.js']);
   assert.equal(get('start').disabled, true);
   assert.equal(get('strategy').disabled, true);
   assert.equal(get('stop').disabled, false);

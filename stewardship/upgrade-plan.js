@@ -44,13 +44,14 @@ var shelterUpgradeTech = {
   awakening_pod: { key: 'tech_awakening_lab', name: '星核基因觉醒' }
 };
 
-// 无人机港有人值班且正常供电时同时施工上限 +1，至多 4 项。
+// 无人机港有人正常值班（未外出、未倒下、已成年）且正常供电时同时施工上限 +1，至多 4 项。
 function shelterDroneBayActive(view) {
   const now = view?.serverTime;
   const residents = Array.isArray(view?.state?.residents) ? view.state.residents : [];
   return (Array.isArray(view?.state?.rooms) ? view.state.rooms : []).some(room => room?.type === 'drone_bay' &&
-    room.builtAt <= now && !room.sleeping && !room.unpowered && !room.incident && room.upgradeAt === null &&
-    residents.some(resident => resident.roomId === room.id && resident.deadAt === null && resident.adultAt <= now));
+    shelterRoomOperating(room, now) &&
+    residents.some(resident => resident.roomId === room.id && resident.away == null &&
+      resident.deadAt == null && resident.adultAt <= now));
 }
 
 function shelterConstructionLimit(view) {
@@ -93,6 +94,21 @@ function shelterUpgradeCost(room) {
   };
 }
 
+// 升级期间辅助设施停机，完成后热源升温；两种状态都不得新造过热或加重原有过热。
+function shelterUpgradeThermallySafe(view, room) {
+  const definition = shelterRoomTypes[room.type];
+  if (!definition?.heat && room.type !== 'cooling_tower') return true;
+  const counts = shelterAdultCounts(view);
+  const before = shelterRoomEnvironment(view, counts).floors.get(room.floor)?.overload ?? 0;
+  for (const patch of [{ upgradeAt: view.serverTime + 1 }, { level: room.level + 1 }]) {
+    const next = { ...view, state: { ...view.state,
+      rooms: view.state.rooms.map(item => item.id === room.id ? { ...item, ...patch } : item) } };
+    const overload = shelterRoomEnvironment(next, counts).floors.get(room.floor)?.overload ?? 0;
+    if (overload > before) return false;
+  }
+  return true;
+}
+
 // 列出当前可升级的房间并按优先级排序。施工、升级中、事件、制作和电梯都不参与。
 function planRoomUpgrades(view, order, blockedIds = new Set()) {
   const now = view?.serverTime;
@@ -101,9 +117,14 @@ function planRoomUpgrades(view, order, blockedIds = new Set()) {
   const rooms = (Array.isArray(view?.state?.rooms) ? view.state.rooms : []).filter(room =>
     room && room.type !== 'elevator' && Number.isFinite(room.level) && room.level >= 1 && room.level < 3 &&
     Number.isFinite(room.width) && room.builtAt <= now && room.upgradeAt === null &&
-    !room.incident && !room.craft && !blockedIds.has(room.id));
+    room.upgradeQueuedAt === undefined && !room.sleeping && !room.incident && !room.craft && !blockedIds.has(room.id));
   return rooms.map(room => ({ room, cost: shelterUpgradeCost(room), group: room.type }))
-    .filter(item => item.cost)
+    .filter(item => item.cost && shelterUpgradeThermallySafe(view, item.room) &&
+      // 升级唯一值班无人机港会立即减少施工位，不能依赖它提供的额外位来升级它自己。
+      (item.room.type !== 'drone_bay' ||
+        view.state.rooms.filter(room => room.type !== 'elevator' && (room.upgradeAt !== null || room.builtAt > now)).length <
+        shelterConstructionLimit({ ...view, state: { ...view.state,
+          rooms: view.state.rooms.map(room => room.id === item.room.id ? { ...room, upgradeAt: now + 1 } : room) } })))
     .sort((left, right) =>
       rank(left.room) - rank(right.room) ||
       left.room.level - right.room.level ||

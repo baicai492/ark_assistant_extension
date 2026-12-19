@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { test } = require('node:test');
-const read = file => fs.readFileSync(path.join(__dirname, file), 'utf8');
+const read = file => (file === 'content.js' ? fs.readFileSync(path.join(__dirname, '../shared/shelter-rules.js'), 'utf8') + String.fromCharCode(10) : '') + fs.readFileSync(path.join(__dirname, file), 'utf8');
 const keys = ['str', 'per', 'end', 'cha', 'int', 'agi', 'lck'];
 const now = 1000000;
 const attributes = (value, extra = {}) => ({ ...Object.fromEntries(keys.map(key => [key, value])), ...extra });
@@ -144,7 +144,7 @@ async function popup() {
       scripting: { executeScript: async request => {
         assert.equal(request.target.tabId, 42);
         if (request.files) {
-          assert.deepEqual(Array.from(request.files), ['residents/content.js']);
+          assert.deepEqual(Array.from(request.files), ['shared/shelter-rules.js', 'residents/content.js']);
           return [{ result: await vm.runInContext(read('content.js'), page) }];
         }
         return [{ result: await vm.runInContext(`(${request.func.toString()})()`, page) }];

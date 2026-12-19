@@ -37,7 +37,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     if (!targetQueue.length) throw new Error('请选择目标建筑并填写正整数格数');
   } else targetQueue = [];
   const statLabels = { str: '力量', per: '感知', end: '耐力', cha: '魅力', int: '智力', agi: '敏捷', lck: '幸运' };
-  const roomLabels = { power: '发电站', diner: '餐厅', water: '净水站', scrap: '废料回收站', workshop: '零件工坊', medbay: '医务室', radio: '电台', training: '训练室', sorter: '垃圾分拣站' };
+  const roomLabels = Object.fromEntries(Object.entries(shelterRoomTypes).map(([type, d]) => [type, d.name]));
   // 游戏服装图鉴按“前缀 + 款式/档位”记录；同一档 7 种全亮才算集齐，武器不参与自动造服装。
   const outfitTierPrefixes = ['破旧', '普通', '结实', '精良', '改装', '传奇', '星核'];
   const outfitNamesByStat = { str: '工装', per: '侦察斗篷', int: '白大褂', cha: '演出服', end: '护甲', lck: '幸运夹克', agi: '轻行服' };
@@ -45,9 +45,12 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
   const outfitCodexKeysByStat = Object.fromEntries(outfitStats.map(stat =>
     [stat, outfitTierPrefixes.map((prefix, tier) => `${prefix}${outfitNamesByStat[stat]}/${tier}`)]));
   // 定向制作由服务端校验款式；同档定向比随机消耗更多废料和零件。
-  const outfitCraftCost = (tier, targeted = false) => targeted
-    ? { scrap: 120 * (tier + 1) ** 2, parts: 4 * tier + 2 * (tier + 1) }
-    : { scrap: 80 * (tier + 1) ** 2, parts: 4 * tier };
+  const outfitCraftCost = (tier, room, targeted = false) => {
+    const multiplier = room ? shelterCraftModifiers(view, room).cost : 1;
+    const scrap = (targeted ? 120 : 80) * (tier + 1) ** 2;
+    const parts = 4 * tier + (targeted ? 2 * (tier + 1) : 0);
+    return { scrap: Math.max(1, Math.round(scrap * multiplier)), parts: Math.max(0, Math.round(parts * multiplier)) };
+  };
   const outfitCraftMaxTier = room => Math.min(6, 2 * (Number(room.level) || 0));
   if (craftOutfitsEnabled && craftOutfitStat && craftOutfitStat !== 'auto' && !outfitStats.includes(craftOutfitStat)) throw new Error('自动造服装款式无效');
   if (dismissStatEnabled && !Object.hasOwn(statLabels, dismissStatKey)) throw new Error('请选择单项遣散的指定属性');
@@ -326,7 +329,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
         const members = task.parentReturns.filter(item => entry?.groupKey && item.groupKey === entry.groupKey && item.status === 'waiting')
           .map(item => view.state.residents.find(resident => resident.id === item.residentId));
         if (members.length !== 2 || !birthPairAllowed(...members) || !safeBirthRoom(action.roomId, members)) {
-          log('自动生育：配对属性或宿舍同住居民已变化，不满足每项基础属性合计至少 19，暂停本轮调入。');
+          log('自动生育：配对属性或宿舍同住居民已变化，不满足双方七项基础属性全为 10，暂停本轮调入。');
           return false;
         }
       }
@@ -440,7 +443,8 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     if (action.type === 'craft') {
       await read();
       if (stopped()) return false;
-      const cost = outfitCraftCost(action.tier, Boolean(action.outfitStat));
+      const craftRoom = view.state.rooms.find(item => item.id === action.roomId);
+      const cost = outfitCraftCost(action.tier, craftRoom, Boolean(action.outfitStat));
       if (availableScrap() - craftDigReserve() < cost.scrap) return false;
     }
     // 与游戏页面的重试逻辑一致：同一次操作始终复用同一个幂等键，超时后重试不会重复执行。
@@ -822,15 +826,14 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     return left.parents.includes(right.id) || right.parents.includes(left.id) ||
       left.parents.some(id => right.parents.includes(id));
   }
-  // 用户指定的自动生育门槛：每项基础属性至少 9＋10，不计装备。
+  // 自动生育仅允许双方七项基础属性全为 10，不计装备。
   function birthCandidate(resident) {
     return Boolean(resident) && !resident.awaitingAssignment && !resident.locked && !resident.giftOffer && keys.every(key =>
-      Number.isInteger(resident.stats?.[key]) && resident.stats[key] >= 9 && resident.stats[key] <= 10);
+      resident.stats?.[key] === 10);
   }
   function birthPairAllowed(left, right) {
     return birthCandidate(left) && birthCandidate(right) && left.id !== right.id &&
-      Array.isArray(left.parents) && Array.isArray(right.parents) && !related(left, right) &&
-      keys.every(key => left.stats[key] + right.stats[key] >= 19);
+      Array.isArray(left.parents) && Array.isArray(right.parents) && !related(left, right);
   }
   function safeBirthNeighbors(left, right) {
     // 跨组亲属不会建立感情；只有可能互相配对的非亲属才需要检查属性。
@@ -854,6 +857,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     const room = view.state.rooms.find(item => item.id === resident.roomId);
     return resident.deadAt === null && resident.away === null && resident.adultAt <= now &&
       room?.type !== 'quarters' && room?.type !== 'door' &&
+      !(shelterRoomTypes[room?.type]?.support && adultsIn(room.id).length <= 1) &&
       !task.pendingDispatch[resident.id] && !questTeamIds().has(resident.id) &&
       !resident.romance && !(resident.familyCooldownUntil > now) && resident.happiness >= 50 &&
       !(task.recentEvictions[resident.id] > now - evictGuardMs) && !pairPaused(resident) &&
@@ -867,7 +871,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     const partners = new Map(candidates.map(left => [left.id, candidates.filter(right =>
       birthPairAllowed(left, right) && pairCooldown(left, right) <= view.serverTime)]));
     const used = new Set(), pairs = [];
-    // 优先安排可选伴侣较少的人，避免先把两个全 10 配走，剩下两个全 9 无法配对。
+    // 优先安排可选伴侣较少的人，避免剩余居民因亲属关系无法配对。
     while (pairs.length < limit) {
       const choices = candidates.filter(left => !used.has(left.id))
         .map(left => ({ left, options: partners.get(left.id).filter(right => !used.has(right.id)) }))
@@ -886,7 +890,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
   }
   function safeBirthRoom(roomId, members) {
     const occupants = adultsIn(roomId);
-    // 服务端自行建立感情：跨组亲属可同住，其余组合须达标，避免交叉配成 9＋9。
+    // 服务端自行建立感情：跨组亲属可同住，其余组合须双方全 10，避免不达标的交叉配对。
     return occupants.filter(item => !members.some(member => member.id === item.id) && !hasPartner(item, occupants))
       .every(item => members.every(member => safeBirthNeighbors(item, member)));
   }
@@ -988,12 +992,12 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     return Math.max(0, Math.min(pairCapacity(room) - pairsInRoom(room.id), Math.floor(freeBeds / 2)));
   }
   // 服务端偶尔会在两次检查之间把刚安排的两人短暂移出宿舍或换房。只要宿舍里
-  // 现有居民能组成每项基础属性合计至少 19 的配对，直接登记，避免他们先被
+  // 现有居民能组成双方七项基础属性全为 10 的配对，直接登记，避免他们先被
   // 清理流程撤出、又被自动生育拉回，形成每 30 秒一次的来回调动。
   function adoptCoLocatedPairs(pendingParents, questTeams, pairing) {
     const now = view.serverTime;
     const rooms = view.state.rooms.filter(room => room.type === 'quarters' && room.builtAt <= now &&
-      room.upgradeAt === null && !room.unpowered && !room.incident);
+      room.upgradeAt === null && !room.sleeping && !room.unpowered && !room.incident);
     for (const room of rooms) {
       if (stopped()) return;
       let capacity = pairCapacity(room) - pairsInRoom(room.id);
@@ -1252,7 +1256,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
       .slice(0, keepCount).flatMap(group => [...group.ids]));
     return { groups, keepIds, keepCount };
   }
-  // 自动生育：双方每项基础属性合计至少 19；成年、在家、心情≥50、不在冷却、无亲属关系。
+  // 自动生育：双方七项基础属性全为 10；成年、在家、心情≥50、不在冷却、无亲属关系。
   // 放进有空位的宿舍等待服务端每 10 分钟结算感情，感情满后自动待产、出生。
   // 自动生育的子代按造神计划处理：属性总和未满 70 的优先训练，按总和从高到低排队。
   async function autoBirth(quiet = false) {
@@ -1295,14 +1299,14 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
       return;
     }
     const rooms = view.state.rooms.filter(room => room.type === 'quarters' && room.builtAt <= now &&
-      room.upgradeAt === null && !room.unpowered && !room.incident && ['id', 'level', 'width', 'floor'].every(key => Number.isFinite(room[key])))
+      room.upgradeAt === null && !room.sleeping && !room.unpowered && !room.incident && ['id', 'level', 'width', 'floor'].every(key => Number.isFinite(room[key])))
       .sort((left, right) => right.level - left.level || right.width - left.width || left.floor - right.floor || left.id - right.id);
     const slots = rooms.reduce((sum, room) => sum + freePairSlots(room), 0);
     if (!slots) { if (!quiet) log('自动生育：没有可用宿舍空位。'); return; }
     const candidates = view.state.residents.filter(availableForNewBirth).sort((left, right) => left.id - right.id);
     const limit = Math.min(slots, freeBirths, Math.floor(candidates.length / 2));
     const pairs = selectBirthPairs(candidates, limit);
-    if (!pairs.length) { if (!quiet) log('自动生育：没有每项基础属性合计至少 19 的可用配对。'); return; }
+    if (!pairs.length) { if (!quiet) log('自动生育：没有双方七项基础属性全为 10 的可用配对。'); return; }
     for (const room of rooms) {
       let free = freePairSlots(room);
       while (free > 0 && pairs.length) {
@@ -1341,6 +1345,11 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     const occupied = roomId => shelterRoomOccupancy(view, roomId);
     const rooms = model.rooms.filter(room => room.type !== 'training' && occupied(room.id) < room.width * 2);
     const deficits = workforceDeficits(view, model.net());
+    // 缺口补齐后，若冷却塔、空气净化穹顶等需要有人值班的辅助房间还空着，先安排人去值班。
+    if (!deficits.length) {
+      const support = shelterSupportVacancy(view);
+      if (support) return support;
+    }
     const scrapCapacity = workforceStorageCapacity(view, 'scrap');
     const scrapLow = scrapCapacity === null || (Number(view.state.resources?.scrap) || 0) < scrapCapacity;
     const order = [...deficits, ...(scrapLow ? ['scrap'] : []), 'parts', ...(scrapLow ? [] : ['scrap']), 'stimpak'];
@@ -1627,7 +1636,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     // 只找能制作目标档位的工坊；等级不足时等待自动升级，不跳过未集齐的高档。
     // 工坊没人时稍后从待岗、服装工坊或废料回收站临时借调。
     const candidates = tailors.filter(room =>
-      room.upgradeAt === null && !room.incident && !room.unpowered && !task.craftBlocked[room.id] &&
+      room.upgradeAt === null && !room.sleeping && !room.incident && !room.unpowered && !task.craftBlocked[room.id] &&
       outfitCraftMaxTier(room) >= tier)
       .sort((left, right) => outfitCraftMaxTier(right) - outfitCraftMaxTier(left) ||
         Number(right.level) - Number(left.level) || Number(right.width) - Number(left.width) ||
@@ -1642,7 +1651,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
       return;
     }
     const room = candidates[0];
-    const cost = outfitCraftCost(tier, Boolean(craftStat));
+    const cost = outfitCraftCost(tier, room, Boolean(craftStat));
     const scrap = Number(view.state.resources?.scrap) || 0;
     const parts = Number(view.state.resources?.parts) || 0;
     // 空工坊先借一名居民开工；借调记录在开始前写入，异常中断后下一轮仍会送回。
@@ -1751,7 +1760,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
       : fixedStat ? `定向制作 ${tier} 档${outfitCraftName(fixedStat)}` : `制作 ${tier} 档`;
     // 只找能制作目标档位的空工坊；等级不足时等待自动升级，不跳过未集齐的高档。
     const candidates = idleTailors.filter(room =>
-      room.upgradeAt === null && !room.incident && !room.unpowered && !task.craftBlocked[room.id] &&
+      room.upgradeAt === null && !room.sleeping && !room.incident && !room.unpowered && !task.craftBlocked[room.id] &&
       outfitCraftMaxTier(room) >= tier)
       .sort((left, right) => {
         // 已有居民的工坊先开工，需要调人的空工坊稍后处理。
@@ -1776,7 +1785,8 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     }
     // 只有空工坊需要这名开工居民；已有居民的工坊直接开工，不额外调人。
     const needsStarter = candidates.some(room => adultsIn(room.id).length === 0);
-    const firstCost = outfitCraftCost(tier, Boolean(auto ? remaining[0] : fixedStat));
+    // 材料折扣按目标工坊（已有居民的工坊优先）计算，与下面每间工坊单独核对成本一致。
+    const firstCost = outfitCraftCost(tier, candidates[0], Boolean(auto ? remaining[0] : fixedStat));
     const starter = needsStarter ? craftStarter(firstCost) : null;
     let starterId = starter?.resident.id ?? null;
     let starterReturnRoomId = starter?.returnRoomId ?? null;
@@ -1791,15 +1801,15 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
       // 自动定向已覆盖该档全部缺口时停止，不额外开工随机制作。
       if (auto && !remaining.length) break;
       const craftStat = auto ? remaining[0] : fixedStat;
-      const cost = outfitCraftCost(tier, Boolean(craftStat));
       if (slots !== null && slots <= 0) {
         if (started) logQuiet('craft:storage-limit', `自动造服装：本轮已开始 ${started} 件，装备仓库空位已预留完，等待制作完成或腾出空位。`, 30 * 60000);
         break;
       }
       // 上一次操作后重新读取；工坊可能已被服务端升级、占用或开始制作。
       const current = view.state.rooms.find(item => item.id === room.id);
-      if (!current || current.craft || current.upgradeAt !== null || current.incident || current.unpowered ||
+      if (!current || current.craft || current.upgradeAt !== null || current.incident || current.sleeping || current.unpowered ||
           task.craftBlocked[current.id] || outfitCraftMaxTier(current) < tier) continue;
+      const cost = outfitCraftCost(tier, current, Boolean(craftStat));
       // 先确认资源再调居民，避免资源只够上一件时把居民白搬一趟。
       const scrap = Number(view.state.resources?.scrap) || 0;
       const parts = Number(view.state.resources?.parts) || 0;
@@ -1867,7 +1877,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
         }
       }
       const ready = view.state.rooms.find(item => item.id === current.id);
-      if (!ready || ready.craft || ready.upgradeAt !== null || ready.incident || ready.unpowered ||
+      if (!ready || ready.craft || ready.upgradeAt !== null || ready.incident || ready.sleeping || ready.unpowered ||
           task.craftBlocked[ready.id] || outfitCraftMaxTier(ready) < tier || !adultsIn(ready.id).length) continue;
       try {
         if (!await act(outfitCraftAction(ready.id, tier, craftStat))) {
@@ -2824,7 +2834,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
       if (group.kind === 'pending') continue;
       if ([...group.ids].some(id => keepIds.has(id))) continue;
       const members = [...group.ids].map(id => byId.get(id));
-      const note = !birthPairAllowed(...members) ? '配对不满足每项基础属性合计至少 19'
+      const note = !birthPairAllowed(...members) ? '配对不满足双方七项基础属性全为 10'
         : group.kind === 'romance'
         ? `感情 ${Math.round(group.progress * 100)}%，空闲配对超过人口空位`
         : '正在配对，超过人口空位';
@@ -2838,7 +2848,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     }
   }
   // 宿舍只留给生育流程：人口已满时未配对的居民全部撤出；
-  // 人口未满时按双方每项基础属性合计至少 19 保留配对，未达标组合调出工作。
+  // 人口未满时仅保留双方七项基础属性全为 10 的配对，未达标组合调出工作。
   // 待产组、已有感情的双人组和正在配对组由 moveLowPriorityDormResidents
   // 按人口剩余空位统一保留（100% 空闲配对优先），这里只处理不在上述组里的居民。
   // 待产父母如果被服务端放回宿舍，就保留到出生，不再反复调出；
@@ -2872,7 +2882,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
       // 家庭冷却中的居民要等数小时才能再次生育，不应占着宿舍闲置，
       // 先去工作；生产满员时直接去门外休息区。
       if (resident.familyCooldownUntil > now) return true;
-      // 以组合判断，避免把 9＋10 中属性为 9 的成员当成不合格居民撤出。
+      // 双方都须全 10，并且互为合格伴侣，才能继续留在宿舍。
       return !hasQualifiedBirthPartner(resident);
     }).sort((left, right) => left.id - right.id);
     for (const member of candidates) {
@@ -2882,7 +2892,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
       const room = view.state.rooms.find(item => item.id === resident.roomId);
       if (room?.type !== 'quarters') continue;
       const reason = full ? '人口已满，宿舍不再培养感情'
-        : resident.familyCooldownUntil > now ? '家庭冷却中，不占宿舍' : '没有每项基础属性合计至少 19 的合格配对';
+        : resident.familyCooldownUntil > now ? '家庭冷却中，不占宿舍' : '没有双方七项基础属性全为 10 的合格配对';
       const choice = chooseProductionRoom(resident);
       // 没有生产空位时直接去门外休息区，不再留在宿舍被服务端自动配对。
       const target = choice?.id ?? null;
@@ -2929,7 +2939,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
       // 本周任务小队成员在领取前不拉回宿舍。
       const questTeams = questTeamIds();
       if (members.some(item => questTeams.has(item.id))) continue;
-      // 已有伴侣重聚也按双方每项基础属性合计至少 19 检查。
+      // 已有伴侣重聚也要求双方七项基础属性全为 10。
       if (!birthPairAllowed(resident, partner)) continue;
       if (members.some(item => pending.has(item.id) || item.familyCooldownUntil > now)) continue;
       const current = view.state.rooms.find(room => room.id === resident.roomId);
@@ -2949,7 +2959,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
         return !list.some(item => !members.some(member => member.id === item.id) && !hasPartner(item, list));
       };
       const rooms = view.state.rooms.filter(room => room.type === 'quarters' && room.builtAt <= now &&
-          room.upgradeAt === null && !room.unpowered && !room.incident && fits(room))
+          room.upgradeAt === null && !room.sleeping && !room.unpowered && !room.incident && fits(room))
         .sort((left, right) => right.level - left.level || right.width - left.width || left.floor - right.floor || left.id - right.id);
       const room = rooms.find(item => item.id === resident.roomId) ?? rooms.find(item => item.id === partner.roomId) ?? rooms[0];
       if (!room) { logQuiet(`reunite:${resident.id}`, `自动生育：${resident.name}#${resident.id} ＋ ${partner.name}#${partner.id} 感情已建立但暂无可用宿舍，等待空位。`); continue; }
@@ -2981,7 +2991,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     const occupied = roomId => shelterRoomOccupancy(view, roomId);
     function trainingRoom(resident) {
       return view.state.rooms.filter(room => room.type === 'training' && room.builtAt <= view.serverTime &&
-          room.upgradeAt === null && !room.unpowered && !room.incident && keys.includes(room.trainStat) && (room.trainStat !== 'cha' || trainingOptions.trainCharisma) && (room.trainStat !== 'lck' || trainingOptions.trainLuck) &&
+          room.upgradeAt === null && !room.sleeping && !room.unpowered && !room.incident && keys.includes(room.trainStat) && (room.trainStat !== 'cha' || trainingOptions.trainCharisma) && (room.trainStat !== 'lck' || trainingOptions.trainLuck) &&
           occupied(room.id) < room.width * 2 && resident.stats[room.trainStat] < 10)
         .sort((left, right) => resident.stats[right.trainStat] - resident.stats[left.trainStat] ||
           right.level - left.level || right.width - left.width || left.floor - right.floor || left.id - right.id)[0] ?? null;
@@ -3059,7 +3069,7 @@ function startShelterAuto(intervalSeconds, recallEvents, dismissEnabled, dismiss
     if (task.incidentRestore) return;
     const now = view.serverTime;
     const doors = view.state.rooms.filter(room => room.type === 'door' && room.builtAt <= now &&
-      room.upgradeAt === null && !room.unpowered && !room.incident)
+      room.upgradeAt === null && !room.sleeping && !room.unpowered && !room.incident)
       .sort((left, right) => left.id - right.id);
     if (!doors.length) return;
     const questTeams = questTeamIds();

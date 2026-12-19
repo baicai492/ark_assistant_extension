@@ -33,6 +33,7 @@ function startDormAssignment(pairs, options = {}) {
     else if (target.builtAt > view.serverTime) reasons.push('施工中');
     if (target.incident) reasons.push('事故处理中');
     if (target.unpowered) reasons.push('停电');
+    if (target.sleeping) reasons.push('休眠中');
     return reasons;
   }
   function dormReasons(target) {

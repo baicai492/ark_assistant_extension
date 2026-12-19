@@ -31,6 +31,9 @@ function restoreShelterPositions(options = {}) {
         if (!current || current.locked || current.giftOffer || current.away !== null || current.deadAt !== null ||
             view.switches?.frozen) throw new Error('居民状态已变化，停止恢复');
         if (current.roomId === roomId) return;
+        const target = view.state.rooms.find(room => room.id === roomId);
+        if (roomId !== null && (!target || target.builtAt > view.serverTime || target.upgradeAt !== null ||
+            target.sleeping || target.unpowered || target.incident)) throw new Error('原房间当前不可用，停止恢复并保留快照');
         task.message = `正在恢复「${saved.name}」…已确认调动 ${task.moved} 人次。`;
         const response = await fetch('/api/shelter/action', {
           method: 'POST', credentials: 'same-origin', signal: AbortSignal.timeout(15000), headers: { 'content-type': 'application/json' },

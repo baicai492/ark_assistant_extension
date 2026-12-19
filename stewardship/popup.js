@@ -87,16 +87,11 @@ const logLimit = 2000;
 let logSignature = '';
 
 // 自动建造升级顺序：每项都是具体房间类型，运行时按这个顺序找下一间可升级的房间。
-const upgradeLabels = {
-  power: '发电站', scrap: '废料回收站', workshop: '零件工坊', diner: '餐厅', water: '净水站',
-  quarters: '宿舍', storage: '仓库', training: '训练室', armory: '武器工坊', tailor: '服装工坊', door: '大门',
-  medbay: '医务室', radio: '电台', sorter: '垃圾分拣站',
-  smelter: '精密冶炼炉', hydroponics: '水培温室', fusion_reactor: '核聚变堆', battery_bank: '蓄电阵列',
-  cooling_tower: '地热冷却塔', air_scrubber: '空气净化穹顶', drone_bay: '无人机港', mod_bench: '装备改装台',
-  munitions_plant: '弹药与军械厂', surface_turret: '地表哨塔', radar_station: '深空雷达站',
-  freight_hub: '跨界货运站', awakening_pod: '基因觉醒舱'
-};
-const defaultUpgradeOrder = Object.keys(upgradeLabels);
+const upgradeLabels = Object.fromEntries(Object.entries(shelterRoomTypes).filter(([type]) => type !== 'elevator').map(([type, d]) => [type, d.name]));
+// 默认升级顺序：基础房间在前，进阶建筑随后按固定顺序排在最后（基因觉醒舱在队列末尾）。
+const defaultUpgradeOrder = ['power', 'scrap', 'workshop', 'diner', 'water', 'quarters', 'storage', 'training', 'armory', 'tailor', 'door', 'medbay', 'radio', 'sorter',
+  'smelter', 'hydroponics', 'fusion_reactor', 'battery_bank', 'cooling_tower', 'air_scrubber', 'drone_bay', 'mod_bench', 'munitions_plant', 'surface_turret', 'radar_station', 'freight_hub', 'awakening_pod'];
+for (const type of Object.keys(upgradeLabels)) if (!defaultUpgradeOrder.includes(type)) defaultUpgradeOrder.push(type);
 let upgradeOrder = defaultUpgradeOrder.slice();
 let upgradeOrderSignature = '';
 function normalizeUpgradeOrder(order) {
@@ -369,7 +364,7 @@ godEnabled.addEventListener('change', () => {
 renderUpgradeOrder();
 async function refreshGodParents() {
   godStatus.textContent = '正在读取造神亲本训练情况…';
-  await chrome.scripting.executeScript({ target: { tabId }, files: ['workforce/planner.js', 'stewardship/god-plan.js'] });
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['shared/shelter-rules.js', 'workforce/planner.js', 'stewardship/god-plan.js'] });
   const [result] = await chrome.scripting.executeScript({ target: { tabId }, func: async options => {
     const response = await fetch('/api/shelter', { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(15000) });
     if (!response.ok || response.redirected) throw new Error('读取训练情况失败或登录已失效');
@@ -535,7 +530,7 @@ settings.addEventListener('submit', async event => {
       // 队列以面板列表为准；列表为空时兼容旧的单项配置，由托管脚本统一校验。
       const targetItems = targetQueue.length ? normalizeTargetQueue(targetQueue)
         : [{ room: targetRoom.value, count: Number(targetCount.value), trainStat: targetStat.value }];
-      await chrome.scripting.executeScript({ target: { tabId }, files: ['stewardship/log-bridge.js', 'stewardship/upgrade-plan.js', 'stewardship/target-plan.js', 'stewardship/layout-plan.js', 'workforce/planner.js', 'workforce/gear.js', 'stewardship/god-plan.js', 'stewardship/runner.js'] });
+      await chrome.scripting.executeScript({ target: { tabId }, files: ['shared/shelter-rules.js', 'stewardship/log-bridge.js', 'stewardship/upgrade-plan.js', 'stewardship/target-plan.js', 'stewardship/layout-plan.js', 'workforce/planner.js', 'workforce/gear.js', 'stewardship/god-plan.js', 'stewardship/runner.js'] });
       await chrome.scripting.executeScript({ target: { tabId }, func: (seconds, events, dismiss, total, statEnabled, statKey, stat, rescues, rescue, mode, god, birth, quest, training, upgrade, dig, order, craft, targetOn, room, count, targetTraining, population, storedTargetProgress, craftMulti, craftStat, targetItems, layoutOn, roomUpgrade, digReserve, autoRetire) => { startShelterAuto(seconds, events, dismiss, total, statEnabled, statKey, stat, rescues, rescue, mode, god, birth, quest, training, upgrade, dig, order, craft, targetOn, room, count, targetTraining, population, storedTargetProgress, craftMulti, craftStat, targetItems, layoutOn, roomUpgrade, digReserve, autoRetire); }, args: [Number(interval.value), Number(recall.value), dismissNewcomers.checked && dismissEnabled.checked, Number(dismissTotal.value), dismissNewcomers.checked && dismissStatEnabled.checked, dismissStatKey.value, Number(dismissStat.value), Number(rescueCount.value), rescueEnabled.checked, rescueAuto.checked ? 'auto' : 'workers', godEnabled.checked, birthEnabled.checked, questEnabled.checked, trainingOptions(), upgradeEnabled.checked, upgradeDigEnabled.checked, upgradeOrder, upgradeEnabled.checked && upgradeCraftEnabled.checked, targetEnabled.checked, targetRoom.value, Number(targetCount.value), targetStat.value, { enabled: populationEnabled.checked, total: Number(populationTotal.value), minIdle: Number(populationMinIdle.value) }, shelterTargetProgress, upgradeEnabled.checked && upgradeCraftEnabled.checked && upgradeCraftMultiEnabled.checked, upgradeEnabled.checked && upgradeCraftEnabled.checked ? upgradeCraftStat.value : '', targetItems, layoutEnabled.checked, upgradeEnabled.checked && upgradeRoomEnabled.checked, upgradeEnabled.checked && upgradeDigReserve.checked, upgradeEnabled.checked && retireEnabled.checked] });
       chrome.runtime.sendMessage({ type: 'fengbao-shelter-log-watch', tabId, running: true }).catch(() => {});
     }

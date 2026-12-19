@@ -48,7 +48,7 @@ settings.addEventListener('submit', async event => {
   const options = { weapons: weapons.checked, outfits: outfits.checked };
   status.textContent = '正在计算装备分配…';
   try {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ['equipment/planner.js', 'equipment/runner.js'] });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['shared/shelter-rules.js', 'equipment/planner.js', 'equipment/runner.js'] });
     await chrome.scripting.executeScript({ target: { tabId }, args: [options],
       func: options => { startShelterEquipment(options); } });
     submitting = false;

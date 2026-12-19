@@ -5,7 +5,7 @@ const { randomUUID } = require('node:crypto');
 const { test } = require('node:test');
 const vm = require('node:vm');
 
-const planner = readFileSync(join(__dirname, 'planner.js'), 'utf8');
+const planner = readFileSync(join(__dirname, '..', 'shared/shelter-rules.js'), 'utf8') + '\n' + readFileSync(join(__dirname, 'planner.js'), 'utf8');
 const runner = readFileSync(join(__dirname, 'runner.js'), 'utf8');
 const now = 1000000;
 const stats = values => ({ str: 3, per: 3, end: 3, cha: 3, int: 3, agi: 3, lck: 3, ...values });
@@ -690,4 +690,23 @@ test('六格合并房间可以正常计算产出，超过六格仍拒绝', () =>
   assert.equal(result.assignments.length, 2);
   valid(state, result);
   assert.throws(() => plan(view([person(1)], [room(1, 'power', { width: 7 })])), /房间数据已变化/);
+});
+
+test('新版一键安排执行前房间休眠或受损变化时取消提交', async () => {
+  for (const patch of [{ sleeping: true }, { damaged: true }, { upgradeQueuedAt: 0 }]) {
+    const result = await run(view([person(1)], [room(1, 'hydroponics')]), {}, {
+      before({ server, gets, action }) { if (!action && gets === 2) Object.assign(server.state.rooms[0], patch); }
+    });
+    assert.equal(result.actions.length, 0);
+    assert.match(result.task.message, /房间状态已变化/);
+  }
+});
+
+test('新版辅助设施安排可执行且每间只安排一名值班者', async () => {
+  const initial = view(Array.from({ length: 10 }, (_, i) => person(i + 1)), [room(1, 'power', { width: 6 }),
+    room(2, 'hydroponics', { width: 3 }), room(3, 'water', { width: 3 }), room(4, 'air_scrubber', { width: 6 })]);
+  const result = await run(initial);
+  assert.equal(result.server.state.residents.filter(item => item.roomId === 4).length, 1);
+  assert.equal(result.task.happiness.scrubberActive, true);
+  assert.match(result.task.message, /已安排/);
 });

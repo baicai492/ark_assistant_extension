@@ -36,7 +36,7 @@ function startWorkforce(options = {}) {
         const percent = Math.max(0, Math.min(99, Math.round(progress.done / progress.total * 100)));
         task.message = `${progressLabels[progress.phase] ?? '正在计算安排…'}（${percent}%）`;
       }
-      task.message = task.options.strategy === 'production' ? '正在按实际产出匹配岗位，并计入电台心情增益与资源收支…' : '正在按最高基础属性安排生产岗位与训练室…';
+      task.message = task.options.strategy === 'production' ? '正在匹配岗位，并计算辅助值班、散热、相邻增益及长期心情…' : '正在按最高基础属性安排生产岗位与训练室…';
       // 分片计算：人数很多时一次性算完会长时间卡住游戏页面，这里按时间片推进并回报进度。
       const plan = await planWorkforceChunked(view, task.options,
         { onProgress: reportPlanProgress, stopped: () => task.stopRequested });
@@ -127,7 +127,7 @@ function startWorkforce(options = {}) {
         // 门外待命不是被跳过调人：在家的可调成人全都参与匹配，只是可用岗位不够。
         const capacityNote = plan.capacity && plan.resting > 0 ?
           `\n门外待命 ${plan.resting} 人（可调成人 ${plan.available} 人；可用生产位置 ${plan.capacity.production} 个已满，` +
-          `训练位置 ${plan.capacity.training} 个仅限可训练的人）。留下的是产出最低的，扩建或升级房间后会自动补上。` : '';
+          `训练位置 ${plan.capacity.training} 个仅限可训练的人）。辅助设施通常仅保留一人值班。` : '';
         task.message = `已安排生产 ${plan.production} 人、训练 ${plan.training} 人，实际调动 ${task.moved} 人次。${capacityNote}\n` +
           (deficits.length ? `电力、食物、净水的即时收支仍为负：${deficits.join('、')}，现有可调人手和房间可能不足，请检查。` : '当前心情下，电力、食物、净水即时收支无亏损。') + '\n' +
           (longDeficits.length ? `心情稳定后的长期估算仍为负：${longDeficits.join('、')}。` : '按心情长期目标估算，电力、食物、净水收支无亏损。') + '\n' +

@@ -17,7 +17,7 @@
     const { residents, rooms } = view.state;
     const now = view.serverTime;
     const keys = ['str', 'per', 'end', 'cha', 'int', 'agi', 'lck'];
-    const roomNames = { door: '大门', elevator: '电梯', power: '发电站', diner: '餐厅', water: '净水站', scrap: '废料回收站', quarters: '宿舍', storage: '仓库', medbay: '医务室', training: '训练室', workshop: '工坊', armory: '武器工坊', tailor: '服装工坊', radio: '电台', sorter: '垃圾分拣站', smelter: '精密冶炼炉', hydroponics: '水培温室', fusion_reactor: '核聚变堆', battery_bank: '蓄电阵列', cooling_tower: '地热冷却塔', air_scrubber: '空气净化穹顶', drone_bay: '无人机港', mod_bench: '装备改装台', munitions_plant: '弹药与军械厂', surface_turret: '地表哨塔', radar_station: '深空雷达站', freight_hub: '跨界货运站', awakening_pod: '基因觉醒舱' };
+    const roomNames = Object.fromEntries(Object.entries(shelterRoomTypes).map(([type, d]) => [type, d.name]));
     const statNames = { str: '力量', per: '感知', end: '耐力', cha: '魅力', int: '智力', agi: '敏捷', lck: '幸运' };
     const all = residents.map(resident => {
       if (!Number.isFinite(resident.id) || typeof resident.name !== 'string' ||
@@ -107,7 +107,7 @@
           item.deadAt === null && item.adultAt <= now).slice(0, room.width * 2);
         const paused = resident.away !== null || resident.deadAt !== null ? '居民外出或已倒下' :
           resident.adultAt > now ? '儿童还不能训练' : room.builtAt > now ? '房间还没建好' :
-          room.upgradeAt != null ? '房间正在升级' : room.incident ? '房间正在处理事件' : room.unpowered ? '房间停电' :
+          room.upgradeAt != null ? '房间正在升级' : room.sleeping ? '房间休眠中' : room.incident ? '房间正在处理事件' : room.unpowered ? '房间停电' :
           !trainees.some(item => item.id === resident.id) ? '不在房间训练名额内' : '';
         // 训练每 10 分钟结算一次，按房间等级、传承和当前基础属性估算下次提升时间。
         const rate = room.level * (1 + (view.state.legacy.perks.training ?? 0) * 0.05) / (current + 1);
