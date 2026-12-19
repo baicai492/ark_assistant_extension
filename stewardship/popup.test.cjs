@@ -154,13 +154,18 @@ test('子菜单改名为自动建造升级，房间升级开关默认开启且�
   ui.elements.get('upgrade-room-enabled').checked = false;
   ui.elements.get('upgrade-dig-enabled').checked = true;
   ui.elements.get('upgrade-dig-reserve').checked = true;
+  assert.equal(ui.elements.get('retire-enabled').disabled, false);
+  ui.elements.get('retire-enabled').checked = true;
   ui.elements.get('upgrade-craft-enabled').checked = true;
   await ui.elements.get('upgrade-craft-enabled').emit('change');
   await ui.elements.get('settings').emit('submit');
   assert.equal(ui.page.selected[14], true);
   assert.equal(ui.page.selected[28], false);
+  // 新开关在参数末尾（私有库索引 31/32，公开库索引 29/30）。
   assert.equal(ui.page.selected[29], true);
+  assert.equal(ui.page.selected[30], true, '自动退休开关随启动参数传递');
   const reopened = await popup({ stored: ui.store });
+  assert.equal(reopened.elements.get('retire-enabled').checked, true);
   assert.equal(reopened.elements.get('upgrade-room-enabled').checked, false);
   assert.equal(reopened.elements.get('upgrade-dig-reserve').checked, true);
   // 运行中恢复任务状态：任务里的房间升级开关为 false 时回显为关闭，未记录时按开启处理。

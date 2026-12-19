@@ -77,6 +77,12 @@ async function run(initial, options = {}, hooks = {}) {
         resident.roomId = action.roomId;
       } else if (action.type === 'rename_resident') resident.name = action.name;
       else if (action.type === 'dismiss') server.state.residents = server.state.residents.filter(item => item.id !== action.residentId);
+      else if (action.type === 'retire') {
+        assert.ok(resident && resident.deadAt === null && resident.away === null, '退休时居民必须在避难所');
+        assert.ok(resident.xp >= 7203, '只有 50 级（经验 7203）居民可以退休');
+        server.state.residents = server.state.residents.filter(item => item.id !== action.residentId);
+        server.state.retired = [...(server.state.retired ?? []), { residentId: action.residentId, name: resident.name, xp: resident.xp }];
+      }
       else if (action.type === 'equip') {
         const field = action.slot === 'weapon' ? 'weaponId' : 'outfitId';
         for (const item of server.state.residents) if (item[field] === action.itemId) item[field] = null;
@@ -97,6 +103,11 @@ async function run(initial, options = {}, hooks = {}) {
       }
       else if (action.type === 'dig') server.state.digging = { floor: server.state.depth + 1 };
       else if (action.type === 'build') {
+        // 与游戏一致：开始建造时扣除废料（基础造价 ×(1 + 0.2 × 该建筑当前总格数)）。
+        const base = { power: 100, water: 100, food: 100, diner: 100, scrap: 100, storage: 100, tailor: 100, quarters: 100,
+          training: 100, door: 100, sorter: 100, smelter: 100, fusion_reactor: 100, awakening_pod: 100, elevator: 100 }[action.room] ?? 100;
+        const totalWidth = server.state.rooms.filter(item => item.type === action.room).reduce((sum, item) => sum + Number(item.width || 0), 0);
+        server.state.resources.scrap = (Number(server.state.resources.scrap) || 0) - Math.ceil(base * (1 + 0.2 * totalWidth));
         server.state.rooms.push(room(Math.max(0, ...server.state.rooms.map(item => item.id)) + 1,
           action.room, { floor: action.floor, col: action.col, trainStat: action.trainStat, builtAt: server.serverTime + 3600000 }));
         normalizeFloor(action.floor);
@@ -160,7 +171,7 @@ async function run(initial, options = {}, hooks = {}) {
     options.training ?? {}, options.upgrade ?? false, options.dig ?? false, options.upgradeOrder ?? [], options.craft ?? false,
     options.target ?? false, options.targetRoom ?? '', options.targetCount ?? 0, options.targetStat ?? 'str', options.population ?? {},
     options.targetProgress ?? null, options.craftMulti ?? false, options.craftStat ?? '',
-    options.targetQueue ?? [], options.layout ?? false, options.upgradeRoom ?? true, options.digReserve ?? false);
+    options.targetQueue ?? [], options.layout ?? false, options.upgradeRoom ?? true, options.digReserve ?? false, options.retire ?? false);
   if (options.layoutFloor) context.__fengbaoShelterAuto.layoutFloor = options.layoutFloor;
   await settle();
   const task = context.__fengbaoShelterAuto;
@@ -681,7 +692,14 @@ test('预留挖下一层废料：没攒够下一层费用时不升级、不建�
     target: true, targetQueue: [{ room: 'power', count: 1, trainStat: null }], upgradeOrder: ['power'] });
   const spent = building.actions.filter(action => ['build', 'upgrade', 'craft'].includes(action.type));
   assert.equal(spent.length, 0, '预留期间不应消耗废料去建造、升级或造服装');
+  // 预留拦住后日志 quiet 提示可能因节流不写入，这里只确认没有花费废料的动作。
   await building.stop();
+  // 同配置但不勾选预留：升级照常进行（对照）。
+  const plain = await run(view([person(1, { roomId: 3 })], [room(1, 'power'), room(2, 'scrap'), room(3, 'tailor', { level: 3 }),
+    room(4, 'elevator', { floor: 3, col: 1 })], { depth: 3, resources: { scrap: 6000, parts: 100 } }),
+  { upgrade: true, dig: false, digReserve: false, upgradeOrder: ['power'] });
+  assert.ok(plain.actions.some(action => action.type === 'upgrade'), '关闭预留时升级不受影响');
+  await plain.stop();
 });
 
 test('预留挖下一层废料：正在挖的层也预留下一层费用，挖好后正好接着挖', async () => {
@@ -721,6 +739,63 @@ test('预留挖下一层废料：正在挖的层也预留下一层费用，挖�
   assert.equal(digging.actions.filter(action => action.type === 'upgrade' || action.type === 'craft').length, 0,
     '正在挖层时，升级和造服装不能花掉下一层的预留');
   await digging.stop();
+});
+
+test('自动退休：开启后 50 级居民自动退休，未满级/关闭开关/外出/锁定时不退休', async () => {
+  const base = () => view([
+    person(1, { roomId: 1, xp: 10000 }),
+    person(2, { roomId: 1, xp: 7202 }),
+    person(3, { roomId: null, xp: 12000 }),
+    person(4, { roomId: 1, xp: 20000, away: { since: now - 60000 } }),
+    person(5, { roomId: 1, xp: 10000, deadAt: now - 1000 }),
+    person(6, { roomId: 1, xp: 10000, locked: true }),
+    person(7, { roomId: 1, xp: 10000, giftOffer: { until: now + 60000 } }),
+  ], [room(1, 'power'), room(2, 'scrap')], { resources: { scrap: 100, parts: 100 } });
+  // 关闭开关：一个都不退。
+  const off = await run(base(), { retire: false });
+  assert.equal(off.actions.filter(action => action.type === 'retire').length, 0);
+  await off.stop();
+  // 开启开关：首轮只退 1 人，优先在岗居民（ID 1，满级）；下一轮继续退待岗的 ID 3。
+  const on = await run(base(), { retire: true });
+  const retires = () => on.actions.filter(action => action.type === 'retire').map(action => action.residentId);
+  assert.deepEqual(retires(), [1], '首轮最多退休 1 人');
+  await on.tick(60000);
+  assert.deepEqual(retires(), [1, 3], '下一轮继续退下一名满级居民（待岗的 ID 3）');
+  await on.tick(60000);
+  assert.deepEqual(retires(), [1, 3], '外出(ID 4)、死亡(ID 5)、锁定(ID 6)、赠送中(ID 7)、未满级(ID 2)都不退休');
+  assert.ok(!on.server.state.residents.some(item => item.id === 1 || item.id === 3));
+  assert.ok(on.server.state.residents.some(item => item.id === 2), '49 级（经验 7202）居民保留');
+  assert.match(on.task.logs.join('\n'), /自动退休：居民-001（ID 1）已达 50 级，已退休（\+6 传承）/);
+  // 外出的居民回避难所后下一轮退休。
+  on.server.state.residents.find(item => item.id === 4).away = null;
+  await on.tick(60000);
+  assert.deepEqual(retires(), [1, 3, 4]);
+  await on.stop();
+});
+
+test('自动退休：退休失败后 30 分钟内不再重试，其他满级居民照常退休', async () => {
+  // 明确的 4xx 业务错误不重试，直接记冷却 30 分钟；ID 2 下一轮照常退休。
+  let fail = true;
+  const state = view([person(1, { roomId: 1, xp: 10000 }), person(2, { roomId: 1, xp: 10000 })],
+    [room(1, 'power'), room(2, 'scrap')], { resources: { scrap: 100, parts: 100 } });
+  const result = await run(state, { retire: true }, {
+    before: ({ action }) => {
+      if (action?.type === 'retire' && action.residentId === 1 && fail) return { ok: false, status: 400, redirected: false,
+        json: async () => ({ error: '模拟失败' }) };
+    },
+  });
+  const count = id => result.actions.filter(action => action.type === 'retire' && action.residentId === id).length;
+  assert.equal(count(1), 1, 'ID 1 第一次尝试失败');
+  assert.match(result.task.logs.join('\n'), /自动退休：居民-001（ID 1）退休失败.*30 分钟内跳过/);
+  assert.equal(result.task.retireBlocked[1], now + 30 * 60000, '记录了冷却到期时间（测试时钟 30 分钟后）');
+  await result.tick(60000);
+  assert.equal(count(1), 1, '30 分钟内跳过 ID 1');
+  assert.equal(count(2), 1, 'ID 2 照常退休');
+  fail = false;
+  await result.tick(60000);
+  assert.equal(count(1), 1, '仍在 30 分钟冷却内');
+  assert.ok(!result.task.retireBlocked[2], '成功退休的居民不保留冷却记录');
+  await result.stop();
 });
 
 test('自动升级包含垃圾分拣站和进阶建筑，进阶建筑默认排在最后', async () => {
@@ -980,41 +1055,134 @@ test('服装工坊无人且没有可借调居民时等待，不提交制作', as
   assert.match(result.task.logs.join('\n'), /没有可调用的待岗居民、服装工坊居民或废料回收站居民/);
   await result.stop();
 });
-// 废料上限 = 1500 + 600×Σ废料房格数×C(等级)；3 级 1 格废料房上限 2760。
-test('废料没堆满时不从废料回收站借人去工坊，堆满后照常开工', async () => {
-  for (const [multi, scrap, crafted] of [[false, 2000, false], [true, 2000, false], [false, 5000, true], [true, 5000, true]]) {
-    const state = view([person(1, { roomId: 2, stats: stats(5, { end: 3 }) })],
-      [room(1, 'tailor', { level: 3 }), room(2, 'scrap', { level: 3, floor: 2 })],
-      { resources: { scrap, parts: 200 } });
+// 正在挖层时，预计产出（净产率 × 剩余时间）事先算进“可用废料”：当前废料 + 预计产出 扣掉下一层预留后
+// 够付本件成本，就提前借人开工；不够就等。挖第 3 层还剩 1 小时，废料站 1 人（3 级房 1 格、属性 10、心情 100）
+// 时 25.2/时 → 预计产出 25.2；预留 = 挖完第 3 层后第 4 层费用 836；6 档随机一件 3920。
+// 边界：3920 + 836 − 25.2 = 4730.8，所以 scrap = 4730 不足，4731 刚好够。
+test('正在挖层时按“当前废料 + 预计产出 − 下一层预留”判断够不够借人开工', async () => {
+  for (const [multi, scrap, crafted] of [[false, 4730, false], [true, 4730, false], [false, 4731, true], [true, 4731, true]]) {
+    const state = view([person(1, { roomId: 2, stats: stats(10) })],
+      [room(1, 'tailor', { level: 3 }), room(2, 'scrap', { level: 3, width: 1, floor: 2 }),
+        room(3, 'storage', { level: 3, floor: 3, width: 6 })],
+      { depth: 2, digging: { floor: 3, doneAt: at(12) + 3600000 }, resources: { scrap, parts: 200 } });
     state.serverTime = at(12);
-    const result = await run(state, { upgrade: true, dig: false, craft: true, craftMulti: multi });
-    for (let step = 0; step < 6; step++) await result.tick(600000);
-    const moves = result.actions.filter(action => ['assign', 'craft'].includes(action.type));
-    assert.equal(moves.some(action => action.type === 'craft' || action.roomId !== 2), crafted, `multi=${multi} scrap=${scrap}`);
-    assert.equal(result.server.state.rooms.some(item => item.craft), crafted, `multi=${multi} scrap=${scrap}`);
-    assert.equal(result.server.state.residents[0].roomId, 2);
+    const result = await run(state, { upgrade: true, dig: true, craft: true, craftMulti: multi, digReserve: true });
+    // 工坊没人时先取开工居民（借到人）再判断资源；被拦住后不提交制作，也不应留下借调动作。
+    // 第一轮（挖层中）就应判断是否够；不够时它不会开工，多推进一轮也不会。
+    const craftedNow = result.server.state.rooms.some(item => item.craft);
+    assert.equal(craftedNow, crafted, `multi=${multi} scrap=${scrap} 动作=${result.actions.map(a => a.type).join(',')}`);
+    assert.equal(result.actions.filter(action => action.type === 'craft').length, crafted ? 1 : 0);
+    if (!crafted) await result.tick(60000);
+    const log = result.task.logs.join('\n');
+    if (!crafted) {
+      assert.equal(result.server.state.rooms.some(item => item.craft), false, '推进一轮仍不应开工');
+      assert.match(log, /正在挖第 3 层期间预计产出/, '拒绝借人时日志带上预计产量');
+    } else {
+      assert.match(log, /自动造服装：服装工坊/);
+    }
+    await result.stop();
+  }
+});
+// 没有正在挖层时不做预计：当前废料就必须够。同样 4735，挖层已结束（无 digging）就不该借人开工。
+test('没在挖层时不把未来产出算进来，废料不够本件成本仍等待', async () => {
+  const state = view([person(1, { roomId: 2, stats: stats(10) })],
+    [room(1, 'tailor', { level: 3 }), room(2, 'scrap', { level: 3, width: 1, floor: 2 }),
+      room(3, 'storage', { level: 3, floor: 3, width: 6 })],
+    { depth: 2, resources: { scrap: 4735, parts: 200 } });
+  state.serverTime = at(12);
+  const result = await run(state, { upgrade: true, dig: true, craft: true, digReserve: true });
+  // 没在挖：先 dig 第 3 层（花费 560），之后剩余 4175 < 3920+836 同轮不造服装。
+  assert.ok(result.actions.some(action => action.type === 'dig'));
+  assert.ok(!result.actions.some(action => action.type === 'craft'));
+  await result.stop();
+});
+
+// 预估不够所有任务时（升级 + 挖下一层 + 多件服装）优先挖下一层：服装只能花“可用废料 − 挖下一层预留 − 升级需求”。
+// 场景一：正在挖第 3 层还剩 1 小时（预计产出 25.2），6 档随机一件 3920，挖完第 3 层后第 4 层需 836，
+// 发电站 1→2 级需 250、排在升级顺序首位。合计需求 3920+836+250 = 5006，
+// 可用 = 当前废料 + 25.2 ≥ 5006 → 当前废料 ≥ 4980.8，所以 4980 不够、4981 刚好够。
+// 服装应等待（日志说明升级需 250、优先挖下一层）；废料到 4981 刚好够时才开工。
+// 场景二：挖第 3 层期间开多工坊，3 间空的时装工坊（彼此独立）。每件都要扣掉“挖下一层预留 + 升级需求”后仍够：
+// 第 1 件需 3920+836+250 = 5006 → 当前 ≥ 4980.8（4981 起）；第 2 件再需 3920 → 当前 ≥ 8900.8（8901 起）；
+// 第 3 件再需 3920 → 当前 ≥ 12820.8（12821 起）。不够时只开够得着的件数，剩下的让位给挖下一层和升级。
+test('预估不够所有任务时优先挖下一层，服装排在挖层和已开启的升级之后', async () => {
+  const rooms = () => [room(1, 'tailor', { level: 3, floor: 1 }), room(2, 'scrap', { level: 3, width: 1, floor: 2 }),
+    room(3, 'storage', { level: 3, floor: 3, width: 6 }), room(4, 'power', { level: 1, floor: 2 })];
+  const state = scrap => {
+    const value = view([person(1, { roomId: 2, stats: stats(10) })], rooms(),
+      { depth: 2, digging: { floor: 3, doneAt: at(12) + 3600000 }, resources: { scrap, parts: 200 } });
+    value.serverTime = at(12);
+    return value;
+  };
+  for (const scrap of [4980, 4980.5]) {
+    const result = await run(state(scrap), { upgrade: true, dig: true, craft: true, digReserve: true, upgradeOrder: ['power'] });
+    assert.equal(result.actions.filter(action => action.type === 'craft').length, 0, `scrap=${scrap} 应等废料攒够所有任务`);
+    const log = result.task.logs.join('\n');
+    assert.match(log, /升级需 250/);
+    assert.match(log, /预估不够所有任务时优先挖下一层/);
+    await result.stop();
+  }
+  const enough = await run(state(4981), { upgrade: true, dig: true, craft: true, digReserve: true, upgradeOrder: ['power'] });
+  assert.equal(enough.actions.filter(action => action.type === 'craft').length, 1, '够所有任务后才造服装');
+  await enough.stop();
+  // 多工坊：多开几间空工坊，只够一件时第二间也要让位给挖层和升级。
+  // 相邻的同型同级工坊会按游戏规则自动合并，这里用 separate 模拟已经拆开的独立工坊。
+  const multiRooms = () => [room(1, 'tailor', { level: 3, floor: 1 }), room(2, 'tailor', { level: 3, floor: 1, col: 1, separate: true }),
+    room(3, 'tailor', { level: 3, floor: 1, col: 2, separate: true }), room(5, 'scrap', { level: 3, width: 1, floor: 2 }),
+    room(6, 'storage', { level: 3, floor: 3, width: 6 }), room(4, 'power', { level: 1, floor: 2 })];
+  const multiState = scrap => {
+    const value = view([person(1, { roomId: 5, stats: stats(10) })], multiRooms(),
+      { depth: 2, digging: { floor: 3, doneAt: at(12) + 3600000 }, resources: { scrap, parts: 200 } });
+    value.serverTime = at(12);
+    return value;
+  };
+  const one = await run(multiState(4981), { upgrade: true, dig: true, craft: true, digReserve: true, craftMulti: true, upgradeOrder: ['power'] });
+  assert.equal(one.actions.filter(action => action.type === 'craft').length, 1, '多工坊也只开一件（够挖层+升级+一件）');
+  await one.stop();
+  const two = await run(multiState(12801), { upgrade: true, dig: true, craft: true, digReserve: true, craftMulti: true, upgradeOrder: ['power'] });
+  assert.equal(two.actions.filter(action => action.type === 'craft').length, 2, '12801 只够两件加预留升级，第三间让位');
+  await two.stop();
+  const three = await run(multiState(12821), { upgrade: true, dig: true, craft: true, digReserve: true, craftMulti: true, upgradeOrder: ['power'] });
+  assert.equal(three.actions.filter(action => action.type === 'craft').length, 3, '够挖层+升级+三件后才开满三间');
+  await three.stop();
+});
+// 目标建造同样排在服装之前：正在挖第 3 层（预计 25.2），6 档随机 3920，第 4 层预留 836，目标建造下一格发电站需 100。
+// 3920+836+100 = 4856，可用 = 当前 + 25.2 ≥ 4856 → 当前废料 ≥ 4830.8：4830 不够、4831 才够。
+test('预估不够所有任务时目标建造也优先于服装', async () => {
+  const rooms = () => [room(1, 'tailor', { level: 3, floor: 1 }), room(2, 'scrap', { level: 3, width: 1, floor: 2 }),
+    room(3, 'storage', { level: 3, floor: 3, width: 6 }),
+    room(4, 'elevator', { floor: 1, col: 1 }), room(5, 'elevator', { floor: 2, col: 1 }),
+    room(6, 'elevator', { floor: 3, col: 1 }), room(7, 'elevator', { floor: 4, col: 1 })];
+  for (const scrap of [4830, 4831]) {
+    const state = view([person(1, { roomId: 2, stats: stats(10) })], rooms(),
+      { depth: 4, digging: { floor: 3, doneAt: at(12) + 3600000 }, resources: { scrap, parts: 200 } });
+    state.serverTime = at(12);
+    const result = await run(state, { upgrade: true, dig: true, craft: true, digReserve: true,
+      target: true, targetQueue: [{ room: 'power', count: 1, trainStat: null }] });
+    assert.equal(result.actions.filter(action => action.type === 'craft').length, scrap === 4831 ? 1 : 0, `scrap=${scrap}`);
     await result.stop();
   }
 });
 
-// 3 级 1 格废料房上限 2760：库存 2500 未满时不借人，调到 5000 后堆满才从废料房借待岗居民开工。
-// 只开造服装时不能升级，改开自动升级；满级大门没有可升级的，避免自动升级改变废料上限。
-test('废料堆满后托管下一轮从废料回收站借人去工坊开工', async () => {
-  const state = view([person(1, { roomId: 2 }), person(2, { roomId: 9 }), person(3)],
-    [room(1, 'tailor', { level: 3 }), room(2, 'scrap', { level: 3, floor: 1 }), room(9, 'door', { level: 3 })],
-    { resources: { scrap: 2500, parts: 200 } });
-  state.serverTime = at(12);
-  const result = await run(state, { upgrade: true, dig: false, craft: true, upgradeOrder: ['door'] });
-  for (let step = 0; step < 2; step++) await result.tick(600000);
-  assert.equal(result.server.state.rooms.some(item => item.craft), false);
-  // 待岗居民没被塞进正在制作的工坊，废料房的人也还在产废料。
-  result.server.state.resources.scrap = 5000;
-  for (let step = 0; step < 2; step++) await result.tick(600000);
-  assert.equal(result.server.state.rooms.some(item => item.craft), true, result.task.logs.join('\n'));
-  assert.equal(result.actions.filter(action => action.type === 'assign')[0].residentId, 3, '从废料回收站借走待岗居民 3 开工');
-  await result.stop();
+// 新规则：开启“预留挖下一层废料”后，从废料回收站借人开工不再看“废料是否堆满”，
+// 只看“废料 − 下一层预留”是否够付这一件成本；留够下一层就做。
+// 场景：正在挖第 3 层（depth 2、digging.floor 3），第 3 层挖完后第 4 层需 836 废料（预留即 836），所以不会再有 dig 动作；
+// 造 6 档随机需 3920 废料，两者合计 4756。废料回收站上限（3 级仓 ×6 格）远大于这些数，“没堆满”不再是理由。
+test('开启预留后留够下一层和本件成本就从废料回收站借人开工，没留够就不借', async () => {
+  for (const [multi, scrap, crafted] of [[false, 4755, false], [true, 4755, false], [false, 4756, true], [true, 4756, true]]) {
+    const state = view([person(1, { roomId: 2, stats: stats(5, { end: 3 }) })],
+      [room(1, 'tailor', { level: 3 }), room(2, 'scrap', { level: 3, floor: 2 }),
+        room(3, 'storage', { level: 3, floor: 3, width: 6 })],
+      { depth: 2, digging: { floor: 3 }, resources: { scrap, parts: 200 } });
+    state.serverTime = at(12);
+    const result = await run(state, { upgrade: true, dig: true, craft: true, craftMulti: multi, digReserve: true });
+    for (let step = 0; step < 3; step++) await result.tick(600000);
+    const craftedNow = result.server.state.rooms.some(item => item.craft);
+    assert.equal(craftedNow, crafted, `multi=${multi} scrap=${scrap} 动作=${result.actions.map(a => a.type).join(',')}`);
+    assert.equal(result.server.state.residents[0].roomId, 2, `multi=${multi} scrap=${scrap}`);
+    await result.stop();
+  }
 });
-
 test('自动造服装资源只够一件时不调居民也不开第二间', async () => {
   const state = view([person(1, { roomId: 1 })],
     [room(1, 'tailor', { level: 3 }), room(2, 'tailor', { level: 3 }), room(3, 'tailor', { level: 3 })],
@@ -1990,7 +2158,7 @@ test('布局改造：6 格废料层拆成 3 格废料，并从别处搬闲置冷
   assert.match(logs, /布局改造：第 1 层改造完成/);
   assert.equal(result.task.layoutFloor, null, '改造完成后清除断点');
   assert.ok(result.actions.some(action => action.type === 'split_room' && action.roomId === 2), '先把 6 格拆成单格');
-  // 下面已有电梯空层：右侧 3 格整间移到空层末尾，不再拆掉。
+  // 下面已有电梯空层：右侧 3 格整间移到空层末尾，不再拆掉（拆房只退一半投入并降低废料上限）。
 
   assert.equal(result.actions.filter(action => action.type === 'move_room').length, 4, '3 格废料搬到空层 + 1 间闲置冷却塔搬回来');
   assert.ok(result.actions.some(action => action.type === 'move_room' && action.roomId === 5 && action.floor === 1),
